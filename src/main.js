@@ -1,4 +1,11 @@
 import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk';
+import layoutSpecData from '../public/widget/layout.json';
+import widgetManifest from '../public/widget/manifest.json';
+
+const API_ENDPOINT = import.meta.env.DEV
+  ? '/api/widget'
+  : widgetManifest?.data?.endpoint ||
+    'https://pogo-even-g2-widget.tehbunni.workers.dev/api/widget';
 
 const STORAGE_KEYS = {
   focus: 'pogoFocusMode',
@@ -15,7 +22,7 @@ const DEFAULT_CONFIG = {
 };
 
 let bridge = null;
-let layoutSpec = null;
+const layoutSpec = layoutSpecData;
 let currentView = 'card';
 let currentPayload = null;
 
@@ -61,13 +68,21 @@ async function readSetting(key, fallback) {
   } catch {
     // fallback to browser localStorage
   }
-  const local = window.localStorage.getItem(key);
-  return local != null && local.length > 0 ? local : fallback;
+  try {
+    const local = window.localStorage.getItem(key);
+    return local != null && local.length > 0 ? local : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 async function writeSetting(key, value) {
   const str = String(value ?? '');
-  window.localStorage.setItem(key, str);
+  try {
+    window.localStorage.setItem(key, str);
+  } catch {
+    // WebView may restrict DOM localStorage; rely on Even App bridge
+  }
   if (bridge) {
     const ok = await bridge.setLocalStorage(key, str);
     if (!ok) {
@@ -186,7 +201,10 @@ async function fetchLiveWidget() {
   elements.refreshBtn.disabled = true;
   elements.refreshBtn.textContent = 'Syncing…';
   try {
-    const res = await fetch(`/api/widget?${params.toString()}`);
+    const sep = API_ENDPOINT.includes('?') ? '&' : '?';
+    const res = await fetch(`${API_ENDPOINT}${sep}${params.toString()}`, {
+      headers: { Accept: 'application/json' },
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     currentPayload = await res.json();
     renderG2Surface();
@@ -202,15 +220,13 @@ async function fetchLiveWidget() {
 async function boot() {
   await initBridge();
 
-  const [focus, league, tz, pinned, layoutResp] = await Promise.all([
+  const [focus, league, tz, pinned] = await Promise.all([
     readSetting(STORAGE_KEYS.focus, DEFAULT_CONFIG.focus),
     readSetting(STORAGE_KEYS.league, DEFAULT_CONFIG.league),
     readSetting(STORAGE_KEYS.tz, DEFAULT_CONFIG.tz),
     readSetting(STORAGE_KEYS.pinned, DEFAULT_CONFIG.pinned),
-    fetch('/widget/layout.json'),
   ]);
 
-  layoutSpec = await layoutResp.json();
   applyConfigToForm({ focus, league, tz, pinned });
 
   elements.viewCardBtn.addEventListener('click', () => {

@@ -297,3 +297,14 @@ describe('Worker Endpoint Resilience', () => {
     expect(json.exp_footer).toContain('PVPOKE:CACHE');
   });
 });
+
+describe('Packaged WebView Compatibility', () => {
+  it('uses relative base in vite.config.js and reads widgetManifest.data.endpoint in src/main.js', () => {
+    const viteCfg = fs.readFileSync(path.join(ROOT, 'vite.config.js'), 'utf8');
+    const mainJs = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+
+    expect(viteCfg).toMatch(/base:\s*['"]\.\/['"]/);
+    expect(mainJs).toContain('widgetManifest?.data?.endpoint');
+    expect(mainJs).not.toContain("fetch('/widget/layout.json')");
+  });
+});

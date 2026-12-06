@@ -34,6 +34,7 @@ function createLocalWidgetApiPlugin() {
 }
 
 export default defineConfig({
+  base: './',
   plugins: [createLocalWidgetApiPlugin()],
   server: {
     host: true,
