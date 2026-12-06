@@ -11,7 +11,7 @@
       "name": "network",
       "desc": "Fetches daily Pokémon GO events, raids, and PvPoke rankings for the widget preview and settings.",
       "whitelist": [
-        "https://pogo-even-g2-widget.workers.dev"
+        "https://pogo-even-g2-widget.tehbunni.workers.dev"
       ]
     }
   ],
