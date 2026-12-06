@@ -314,6 +314,8 @@ export function parseDailyFeed({
       window: windowText,
       startIso: start.isoDate,
       endIso: end.isoDate,
+      link: raw.link || null,
+      hasSpawns: Boolean(raw.extraData?.generic?.hasSpawns),
       priority,
       featured: extractFeaturedFromEvent(raw),
     });

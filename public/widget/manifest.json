@@ -34,6 +34,13 @@
       },
       "required": false
     },
+    "zone": {
+      "type": "string",
+      "source": {
+        "localStorage": "pogoHabitatZone"
+      },
+      "required": false
+    },
     "pinned": {
       "type": "string",
       "source": {
@@ -43,10 +50,10 @@
     }
   },
   "interval": {
-    "seconds": 900
+    "seconds": 300
   },
   "data": {
-    "interval": 900,
+    "interval": 300,
     "endpoint": "https://pogo-even-g2-widget.tehbunni.workers.dev/api/widget",
     "request": {
       "method": "GET",
@@ -60,6 +67,9 @@
         },
         "tz": {
           "from": "config.tz"
+        },
+        "zone": {
+          "from": "config.zone"
         },
         "pinned": {
           "from": "config.pinned"
@@ -83,13 +93,14 @@
       "focus": "balanced",
       "league": "all",
       "tz": "America/Los_Angeles",
+      "zone": "all",
       "pinned": ""
     },
     "response": {
       "card_header": "POGO Daily Focus",
       "card_event": "Loading today's events...",
       "card_raids": "Shadow Dialga 2307/2884",
-      "card_pvp": "PvPoke Top 100 ready",
+      "card_pvp": "PvPoke Top 150 ready",
       "exp_header": "POGO DAILY | GBL Active",
       "exp_events": "Syncing LeekDuck events...",
       "exp_raids_left": "100% CP:\nS.Dialga 2307/2884",

@@ -150,7 +150,7 @@ export function buildMetaIndex({
   ulRankings = null,
   mlRankings = null,
   gamemaster = null,
-  topN = 100,
+  topN = 150,
 } = {}) {
   const hasLive =
     Array.isArray(glRankings) || Array.isArray(ulRankings) || Array.isArray(mlRankings);
@@ -228,8 +228,10 @@ function findLeagueMatches(speciesName, isShadow, resolved, metaIndex) {
   for (const key of ['gl', 'ul', 'ml']) {
     let found = null;
     for (const cand of candidates) {
+      if (!isShadow && cand.endsWith('_shadow')) continue;
       const direct = metaIndex.leagues[key].get(cand);
       if (direct) {
+        if (!isShadow && direct.isShadow) continue;
         found = direct;
         break;
       }
@@ -247,8 +249,14 @@ function findLeagueMatches(speciesName, isShadow, resolved, metaIndex) {
             ? [rawEntries]
             : [];
         for (const e of entries) {
-          // If querying a Shadow encounter, prefer shadow ranking if present, else any family form
-          if (!bestFam || (isShadow && e.isShadow && !bestFam.isShadow) || e.rank < bestFam.rank) {
+          // Strictly prevent non-shadow wild encounters from matching Shadow PvPoke rankings
+          if (!isShadow && e.isShadow) continue;
+          if (!bestFam) {
+            bestFam = e;
+          } else if (isShadow) {
+            if (e.isShadow && !bestFam.isShadow) bestFam = e;
+            else if (e.isShadow === bestFam.isShadow && e.rank < bestFam.rank) bestFam = e;
+          } else if (e.rank < bestFam.rank) {
             bestFam = e;
           }
         }
@@ -300,7 +308,12 @@ function resolvePveAnalytics(speciesName, resolved) {
  */
 export function evaluateSpeciesRelevance(
   speciesName,
-  { isShadow = false, metaIndex = buildMetaIndex(), leagueFilter = 'all' } = {}
+  {
+    isShadow = false,
+    isShinyDebut = false,
+    metaIndex = buildMetaIndex(),
+    leagueFilter = 'all',
+  } = {}
 ) {
   const shadow = Boolean(
     isShadow || String(speciesName || '').toLowerCase().includes('shadow ')
@@ -371,6 +384,7 @@ export function evaluateSpeciesRelevance(
   }
   if (shadow) score += 10;
   if (isCommDayHold) score += 8;
+  if (isShinyDebut) score += 40;
 
   // 5. Concise Badge for Even G2 20px font
   let shortTag = '';
@@ -382,6 +396,8 @@ export function evaluateSpeciesRelevance(
     shortTag = `PvE ${pveTier}`;
   } else if (isMaxMeta) {
     shortTag = 'MaxMeta';
+  } else if (isShinyDebut) {
+    shortTag = 'New*';
   } else if (isCommDayHold) {
     shortTag = 'Legacy';
   }

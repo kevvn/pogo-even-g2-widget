@@ -3,6 +3,7 @@
     "focus": "balanced",
     "league": "all",
     "tz": "America/Los_Angeles",
+    "zone": "all",
     "pinned": ""
   },
   "response": {

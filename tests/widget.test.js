@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { getHundoCpSheet, resolvePokemonStats } from '../shared/cpCalculator.js';
 import { parseDailyFeed } from '../shared/leekduckParser.js';
+import { parseLeekDuckEventHtml } from '../shared/leekduckPageParser.js';
 import { buildMetaIndex, evaluateSpeciesRelevance } from '../shared/pvpokeRanker.js';
 import { buildWidgetPayload, utf8ByteLength } from '../shared/widgetFormatter.js';
 import { clearWorkerCache, handleWidgetRequest } from '../worker/index.js';
@@ -257,8 +258,10 @@ describe('Even Hub 2.5 Manifest & Layout Compliance', () => {
     const allNames = new Set([...cardNames, ...expNames]);
 
     expect(Number.isInteger(manifest.data.interval)).toBe(true);
-    expect(manifest.data.interval).toBeGreaterThanOrEqual(60);
+    expect(manifest.data.interval).toBe(300);
     expect(manifest.interval.seconds).toBe(manifest.data.interval);
+    expect(manifest.config.zone?.source?.localStorage).toBe('pogoHabitatZone');
+    expect(manifest.data.request.query.zone?.from).toBe('config.zone');
     expect(manifest.data.request.url).toBe(manifest.data.endpoint);
 
     for (const name of allNames) {
@@ -306,5 +309,203 @@ describe('Packaged WebView Compatibility', () => {
     expect(viteCfg).toMatch(/base:\s*['"]\.\/['"]/);
     expect(mainJs).toContain('widgetManifest?.data?.endpoint');
     expect(mainJs).not.toContain("fetch('/widget/layout.json')");
+  });
+});
+
+describe('Mega-Event & Habitat Regression Flows', () => {
+  const regGl = [
+    { speciesId: 'hydreigon_shadow', speciesName: 'Hydreigon (Shadow)', rating: 920 },
+    { speciesId: 'tinkaton', speciesName: 'Tinkaton', rating: 910 },
+    { speciesId: 'malamar', speciesName: 'Malamar', rating: 900 },
+    { speciesId: 'stunfisk_galarian', speciesName: 'Stunfisk (Galarian)', rating: 895 },
+  ];
+  const regUl = [
+    { speciesId: 'tinkaton', speciesName: 'Tinkaton', rating: 960 },
+    { speciesId: 'corviknight', speciesName: 'Corviknight', rating: 940 },
+    { speciesId: 'greninja_shadow', speciesName: 'Greninja (Shadow)', rating: 930 },
+    { speciesId: 'greninja', speciesName: 'Greninja', rating: 915 },
+    { speciesId: 'talonflame', speciesName: 'Talonflame', rating: 880 },
+  ];
+  const regMl = [
+    { speciesId: 'reshiram', speciesName: 'Reshiram', rating: 945 },
+    { speciesId: 'zekrom', speciesName: 'Zekrom', rating: 930 },
+    { speciesId: 'metagross', speciesName: 'Metagross', rating: 910 },
+    { speciesId: 'garchomp', speciesName: 'Garchomp', rating: 890 },
+  ];
+  const regGm = [
+    { speciesId: 'hydreigon_shadow', speciesName: 'Hydreigon (Shadow)', dex: 635, tags: ['shadow'], defaultIVs: { cp1500: [19, 1, 15, 14] } },
+    { speciesId: 'tinkaton', speciesName: 'Tinkaton', dex: 959, tags: [], defaultIVs: { cp2500: [50, 15, 15, 15] } },
+    { speciesId: 'corviknight', speciesName: 'Corviknight', dex: 823, tags: [], defaultIVs: { cp2500: [38, 0, 15, 15] } },
+    { speciesId: 'greninja_shadow', speciesName: 'Greninja (Shadow)', dex: 658, tags: ['shadow'], defaultIVs: { cp2500: [36, 1, 15, 15] } },
+    { speciesId: 'greninja', speciesName: 'Greninja', dex: 658, tags: [], defaultIVs: { cp2500: [36, 1, 15, 15] } },
+    { speciesId: 'malamar', speciesName: 'Malamar', dex: 687, tags: [], defaultIVs: { cp1500: [24, 1, 15, 14] } },
+    { speciesId: 'talonflame', speciesName: 'Talonflame', dex: 663, tags: [], defaultIVs: { cp2500: [50, 15, 15, 15] } },
+    { speciesId: 'reshiram', speciesName: 'Reshiram', dex: 643, tags: ['legendary'], defaultIVs: { cp10000: [40, 15, 15, 15] } },
+    { speciesId: 'zekrom', speciesName: 'Zekrom', dex: 644, tags: ['legendary'], defaultIVs: { cp10000: [40, 15, 15, 15] } },
+    { speciesId: 'metagross', speciesName: 'Metagross', dex: 376, tags: [], defaultIVs: { cp10000: [40, 15, 15, 15] } },
+    { speciesId: 'garchomp', speciesName: 'Garchomp', dex: 445, tags: [], defaultIVs: { cp10000: [40, 15, 15, 15] } },
+  ];
+  const regPvpoke = { glRankings: regGl, ulRankings: regUl, mlRankings: regMl, gamemaster: regGm };
+
+  it('prevents non-shadow wild encounters from matching Shadow PvPoke rankings', () => {
+    const idx = buildMetaIndex(regPvpoke);
+    const deinoEval = evaluateSpeciesRelevance('Deino', { isShadow: false, metaIndex: idx });
+    expect(deinoEval.pvp).toBeNull();
+
+    const froakieEval = evaluateSpeciesRelevance('Froakie', { isShadow: false, metaIndex: idx });
+    expect(froakieEval.pvp?.targetName).toBe('Greninja');
+    expect(froakieEval.pvp?.rank).toBe(4);
+  });
+
+  it('deduplicates top raid bosses out of PVP WATCH when distinct standouts exist', () => {
+    const out = buildWidgetPayload({
+      rawEvents: [],
+      rawRaids: [
+        { name: 'Reshiram', tier: '5-Star Raids', canBeShiny: true },
+        { name: 'Zekrom', tier: '5-Star Raids', canBeShiny: true },
+      ],
+      rawResearch: [
+        { text: 'Catch 5 Pokemon', rewards: [{ name: 'Tinkatink', canBeShiny: false }] },
+      ],
+      pvpoke: regPvpoke,
+      now: new Date('2026-12-06T20:00:00Z'),
+    });
+
+    expect(out.card_raids).toContain('Reshiram');
+    expect(out.exp_pvp_right).toContain('Tinkatink');
+    expect(out.exp_pvp_right).not.toContain('Reshiram');
+  });
+
+  it('switches GO Wild Area 2026 habitats hourly and triggers 5:45 PM Mighty Surge', () => {
+    const wildHtml = `
+      <article>
+        <div class="bonus-text">GO Safari Balls from PokéStops</div>
+        <div class="bonus-text">Daily Max Particle collection limit increased to 3,200</div>
+        <h2>Rotating Habitat Hours</h2>
+        <h3>Solid as Steel Hour</h3>
+        <p><strong>10:00 a.m.</strong> to 11:00 a.m.12:00 p.m. to 1:00 p.m.</p>
+        <ul><li><div class="pkmn-name">Tinkatink</div></li><li><div class="pkmn-name">Rookidee</div></li><li><div class="pkmn-name">Beldum</div></li></ul>
+        <h3>Daring as Dragons Hour</h3>
+        <p><strong>11:00 a.m.</strong> to 12:00 p.m.1:00 p.m. to 2:00 p.m.5:00 p.m. to 6:00 p.m.</p>
+        <ul><li><div class="pkmn-name">Gible</div></li><li><div class="pkmn-name">Frigibax</div></li><li><div class="pkmn-name">Deino</div></li></ul>
+        <h2>Mighty Pokémon</h2>
+        <p>Appear slightly more often from 5:45 p.m. to 6:00 p.m.</p>
+        <h3>Saturday, November 14</h3>
+        <ul><li><div class="pkmn-name">Metagross</div></li><li><div class="pkmn-name">Conkeldurr</div></li></ul>
+      </article>
+    `;
+    const parsed = parseLeekDuckEventHtml(wildHtml);
+    expect(parsed.habitatMode).toBe('rotating');
+    expect(parsed.habitats.length).toBe(2);
+    expect(parsed.hasFinalSurge).toBe(true);
+
+    const wildEvents = [{
+      eventID: 'wild-area-2026',
+      name: 'Pokémon GO Wild Area 2026: Global',
+      eventType: 'event',
+      start: '2026-11-14T10:00:00.000',
+      end: '2026-11-15T18:00:00.000',
+      extraData: { generic: { hasSpawns: true } },
+    }];
+    const wildRaids = [
+      { name: 'Gigantamax Duraludon', tier: '6-Star Max Battle', canBeShiny: true },
+      { name: 'Reshiram', tier: '5-Star Raids', canBeShiny: true },
+    ];
+
+    // 10:30 AM PST -> Solid as Steel (30m left)
+    const steelOut = buildWidgetPayload({
+      rawEvents: wildEvents,
+      rawRaids: wildRaids,
+      eventDetails: parsed,
+      pvpoke: regPvpoke,
+      options: { tz: 'America/Los_Angeles' },
+      now: new Date('2026-11-14T18:30:00Z'),
+    });
+    expect(steelOut.card_header).toContain('STEEL 30m');
+    expect(steelOut.card_event).toContain('Next 11a: Dragons');
+    expect(steelOut.exp_pvp_right).toContain('Tinkatink');
+    expect(steelOut.exp_footer).toContain('MIGHTY (5:45p): Metagross');
+
+    // 11:30 AM PST -> Daring as Dragons (30m left)
+    const dragonOut = buildWidgetPayload({
+      rawEvents: wildEvents,
+      rawRaids: wildRaids,
+      eventDetails: parsed,
+      pvpoke: regPvpoke,
+      options: { tz: 'America/Los_Angeles' },
+      now: new Date('2026-11-14T19:30:00Z'),
+    });
+    expect(dragonOut.card_header).toContain('DRAGONS 30m');
+    expect(dragonOut.exp_events).toContain('Gible');
+
+    // 5:50 PM PST -> Mighty Surge!
+    const surgeOut = buildWidgetPayload({
+      rawEvents: wildEvents,
+      rawRaids: wildRaids,
+      eventDetails: parsed,
+      pvpoke: regPvpoke,
+      options: { tz: 'America/Los_Angeles' },
+      now: new Date('2026-11-15T01:50:00Z'),
+    });
+    expect(surgeOut.card_event).toContain('MIGHTY SURGE!');
+    expect(utf8ByteLength(surgeOut.exp_footer)).toBeLessThanOrEqual(512);
+  });
+
+  it('renders All-Zones cheat sheet and single-zone zoom for in-person GO Tour Kalos LA', () => {
+    const kalosHtml = `
+      <article>
+        <div class="bonus-text">Up to 6 Special Trades can be made</div>
+        <div class="bonus-text">1/2 Stardust cost for trades</div>
+        <h3>Even more Shiny Pokémon debuts? Très bien!</h3>
+        <p>Encounter <strong>Shiny Honedge</strong>, <strong>Shiny Hawlucha</strong>, and <strong>Shiny Klefki</strong></p>
+        <h2>Wild Habitats</h2>
+        <h3>Central Village</h3>
+        <ul><li><div class="pkmn-name">Fletchling</div></li><li><div class="pkmn-name">Chespin</div></li></ul>
+        <h3>Coastal Laboratory</h3>
+        <ul><li><div class="pkmn-name">Froakie</div></li><li><div class="pkmn-name">Inkay</div></li></ul>
+        <h3>Mountain Manor</h3>
+        <ul><li><div class="pkmn-name">Carbink</div></li><li><div class="pkmn-name">Fennekin</div></li></ul>
+        <h2>Five-Star Raids</h2>
+        <ul><li><div class="pkmn-name">Xerneas</div></li><li><div class="pkmn-name">Yveltal</div></li></ul>
+      </article>
+    `;
+    const parsed = parseLeekDuckEventHtml(kalosHtml);
+    expect(parsed.habitatMode).toBe('physical');
+    expect(parsed.habitats.length).toBe(3);
+    expect(parsed.shinyDebuts).toEqual(['Honedge', 'Hawlucha', 'Klefki']);
+
+    const kalosEvents = [{
+      eventID: 'kalos-la-2026',
+      name: 'Pokémon GO Tour: Kalos - Los Angeles 2026',
+      eventType: 'event',
+      start: '2026-02-20T09:00:00.000',
+      end: '2026-02-22T17:00:00.000',
+      extraData: { generic: { hasSpawns: true } },
+    }];
+
+    const allZonesOut = buildWidgetPayload({
+      rawEvents: kalosEvents,
+      rawRaids: [],
+      eventDetails: parsed,
+      pvpoke: regPvpoke,
+      options: { tz: 'America/Los_Angeles', zone: 'all' },
+      now: new Date('2026-02-21T18:30:00Z'),
+    });
+    expect(allZonesOut.card_header).toContain('3 ZONES');
+    expect(allZonesOut.card_event).toContain('DEBUTS: Honedge*');
+    expect(allZonesOut.exp_pvp_right).toContain('ZONES (WALK-TO):');
+    expect(allZonesOut.exp_footer).toContain('6 Spec Trades');
+
+    const coastalOut = buildWidgetPayload({
+      rawEvents: kalosEvents,
+      rawRaids: [],
+      eventDetails: parsed,
+      pvpoke: regPvpoke,
+      options: { tz: 'America/Los_Angeles', zone: 'Coastal Laboratory' },
+      now: new Date('2026-02-21T18:30:00Z'),
+    });
+    expect(coastalOut.exp_events).toContain('PINNED ZONE: Coastal Laboratory');
+    expect(coastalOut.exp_pvp_right).toContain('Froakie');
+    expect(coastalOut.exp_pvp_right).toContain('Inkay');
   });
 });

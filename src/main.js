@@ -11,6 +11,7 @@ const STORAGE_KEYS = {
   focus: 'pogoFocusMode',
   league: 'pogoLeague',
   tz: 'pogoTimezone',
+  zone: 'pogoHabitatZone',
   pinned: 'pogoPinnedSpecies',
 };
 
@@ -18,6 +19,7 @@ const DEFAULT_CONFIG = {
   focus: 'balanced',
   league: 'all',
   tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Los_Angeles',
+  zone: 'all',
   pinned: '',
 };
 
@@ -36,6 +38,7 @@ const elements = {
   refreshBtn: document.getElementById('refresh-btn'),
   form: document.getElementById('settings-form'),
   tzInput: document.getElementById('tz-input'),
+  zoneSelect: document.getElementById('zone-select'),
   pinnedInput: document.getElementById('pinned-input'),
   saveStatus: document.getElementById('save-status'),
   eventsList: document.getElementById('events-list'),
@@ -97,8 +100,33 @@ function getFormConfig() {
     focus: String(formData.get('focus') || DEFAULT_CONFIG.focus),
     league: String(formData.get('league') || DEFAULT_CONFIG.league),
     tz: String(formData.get('tz') || DEFAULT_CONFIG.tz).trim() || DEFAULT_CONFIG.tz,
+    zone: String(formData.get('zone') || DEFAULT_CONFIG.zone).trim() || DEFAULT_CONFIG.zone,
     pinned: String(formData.get('pinned') || '').trim(),
   };
+}
+
+function syncZoneOptions(allZones = [], selectedZone = 'all') {
+  const current = selectedZone || elements.zoneSelect.value || 'all';
+  elements.zoneSelect.innerHTML = '';
+  const allOpt = document.createElement('option');
+  allOpt.value = 'all';
+  allOpt.textContent = 'All Zones (Walk-To Cheat Sheet)';
+  elements.zoneSelect.appendChild(allOpt);
+
+  for (const z of allZones) {
+    const opt = document.createElement('option');
+    opt.value = z.name;
+    opt.textContent = z.name;
+    elements.zoneSelect.appendChild(opt);
+  }
+  const hasMatch = [...elements.zoneSelect.options].some((o) => o.value === current);
+  if (!hasMatch && current !== 'all') {
+    const customOpt = document.createElement('option');
+    customOpt.value = current;
+    customOpt.textContent = current;
+    elements.zoneSelect.appendChild(customOpt);
+  }
+  elements.zoneSelect.value = current;
 }
 
 function applyConfigToForm(cfg) {
@@ -111,6 +139,7 @@ function applyConfigToForm(cfg) {
   );
   if (leagueRadio) leagueRadio.checked = true;
   elements.tzInput.value = cfg.tz;
+  syncZoneOptions([], cfg.zone);
   elements.pinnedInput.value = cfg.pinned;
 }
 
@@ -188,6 +217,7 @@ function renderDetailLists(payload) {
 
   const src = meta.sources || {};
   elements.sourceBadge.textContent = `PvPoke:${src.pvpoke || '?'} · LeekDuck:${src.leekduckEvents || '?'}`;
+  syncZoneOptions(meta.habitatState?.allZones || [], elements.zoneSelect.value || 'all');
 }
 
 async function fetchLiveWidget() {
@@ -196,6 +226,7 @@ async function fetchLiveWidget() {
     focus: cfg.focus,
     league: cfg.league,
     tz: cfg.tz,
+    zone: cfg.zone,
     pinned: cfg.pinned,
   });
   elements.refreshBtn.disabled = true;
@@ -220,14 +251,15 @@ async function fetchLiveWidget() {
 async function boot() {
   await initBridge();
 
-  const [focus, league, tz, pinned] = await Promise.all([
+  const [focus, league, tz, zone, pinned] = await Promise.all([
     readSetting(STORAGE_KEYS.focus, DEFAULT_CONFIG.focus),
     readSetting(STORAGE_KEYS.league, DEFAULT_CONFIG.league),
     readSetting(STORAGE_KEYS.tz, DEFAULT_CONFIG.tz),
+    readSetting(STORAGE_KEYS.zone, DEFAULT_CONFIG.zone),
     readSetting(STORAGE_KEYS.pinned, DEFAULT_CONFIG.pinned),
   ]);
 
-  applyConfigToForm({ focus, league, tz, pinned });
+  applyConfigToForm({ focus, league, tz, zone, pinned });
 
   elements.viewCardBtn.addEventListener('click', () => {
     currentView = 'card';
@@ -260,6 +292,7 @@ async function boot() {
         writeSetting(STORAGE_KEYS.focus, cfg.focus),
         writeSetting(STORAGE_KEYS.league, cfg.league),
         writeSetting(STORAGE_KEYS.tz, cfg.tz),
+        writeSetting(STORAGE_KEYS.zone, cfg.zone),
         writeSetting(STORAGE_KEYS.pinned, cfg.pinned),
       ]);
       elements.saveStatus.textContent = 'Saved! Glasses widget will refresh on return.';

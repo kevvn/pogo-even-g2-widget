@@ -301,7 +301,8 @@ h2 {
   font-weight: 700;
 }
 
-.text-field input {
+.text-field input,
+.text-field select {
   width: 100%;
   padding: 8px 10px;
   border-radius: 10px;
