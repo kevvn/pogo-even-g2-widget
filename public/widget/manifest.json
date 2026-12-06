@@ -1,0 +1,84 @@
+{
+  "layout": "layout.json",
+  "icon": "icon.png",
+  "config": {
+    "focus": {
+      "type": "string",
+      "source": { "localStorage": "pogoFocusMode" },
+      "required": false,
+      "enum": ["balanced", "raids", "pvp"]
+    },
+    "league": {
+      "type": "string",
+      "source": { "localStorage": "pogoLeague" },
+      "required": false,
+      "enum": ["all", "gl", "ul", "ml"]
+    },
+    "tz": {
+      "type": "string",
+      "source": { "localStorage": "pogoTimezone" },
+      "required": false
+    },
+    "pinned": {
+      "type": "string",
+      "source": { "localStorage": "pogoPinnedSpecies" },
+      "required": false
+    }
+  },
+  "interval": { "seconds": 900 },
+  "data": {
+    "interval": 900,
+    "endpoint": "https://pogo-even-g2-widget.workers.dev/api/widget",
+    "request": {
+      "method": "GET",
+      "url": "https://pogo-even-g2-widget.workers.dev/api/widget",
+      "query": {
+        "focus": { "from": "config.focus" },
+        "league": { "from": "config.league" },
+        "tz": { "from": "config.tz" },
+        "pinned": { "from": "config.pinned" }
+      }
+    },
+    "responseMap": {
+      "card_header": "$.card_header",
+      "card_event": "$.card_event",
+      "card_raids": "$.card_raids",
+      "card_pvp": "$.card_pvp",
+      "exp_header": "$.exp_header",
+      "exp_events": "$.exp_events",
+      "exp_raids_left": "$.exp_raids_left",
+      "exp_pvp_right": "$.exp_pvp_right",
+      "exp_footer": "$.exp_footer"
+    }
+  },
+  "defaultData": {
+    "config": {
+      "focus": "balanced",
+      "league": "all",
+      "tz": "America/Los_Angeles",
+      "pinned": ""
+    },
+    "response": {
+      "card_header": "POGO Daily Focus",
+      "card_event": "Loading today's events...",
+      "card_raids": "Shadow Dialga 2307/2884",
+      "card_pvp": "PvPoke Top 100 ready",
+      "exp_header": "POGO DAILY | GBL Active",
+      "exp_events": "Syncing LeekDuck events...",
+      "exp_raids_left": "100% CP:\nS.Dialga 2307/2884",
+      "exp_pvp_right": "PVP WATCH:\nS.Inkay GL#6",
+      "exp_footer": "Open settings to sync"
+    }
+  },
+  "bindings": {
+    "card_header": { "from": "data.card_header" },
+    "card_event": { "from": "data.card_event" },
+    "card_raids": { "from": "data.card_raids" },
+    "card_pvp": { "from": "data.card_pvp" },
+    "exp_header": { "from": "data.exp_header" },
+    "exp_events": { "from": "data.exp_events" },
+    "exp_raids_left": { "from": "data.exp_raids_left" },
+    "exp_pvp_right": { "from": "data.exp_pvp_right" },
+    "exp_footer": { "from": "data.exp_footer" }
+  }
+}

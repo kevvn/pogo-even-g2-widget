@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>PoGO Daily Focus — Even G2 Widget</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero card">
+        <div class="hero-top">
+          <div>
+            <p class="eyebrow">Even Hub 2.5 · SDK 0.0.16+</p>
+            <h1>PoGO Daily Focus</h1>
+            <p class="subtitle">
+              Glanceable LeekDuck events, 100% IV Raid/Max CPs, and PvPoke standouts for your Even G2 Dashboard.
+            </p>
+          </div>
+          <button id="refresh-btn" type="button" class="btn-primary">Refresh Live Feed</button>
+        </div>
+        <div id="bridge-status" class="status-pill" role="status" aria-live="polite">
+          Connecting to Even Hub bridge…
+        </div>
+      </header>
+
+      <section class="grid">
+        <article class="card">
+          <div class="section-head">
+            <h2>Even G2 Optical Preview</h2>
+            <div class="segmented" role="group" aria-label="G2 View Mode">
+              <button id="view-card-btn" type="button" class="seg-btn is-active" aria-pressed="true">
+                Card (352×288)
+              </button>
+              <button id="view-exp-btn" type="button" class="seg-btn" aria-pressed="false">
+                Expanded (576×288)
+              </button>
+            </div>
+          </div>
+
+          <div class="g2-bezel">
+            <div class="g2-meta-bar">
+              <span>EVEN G2 · 4-BIT GREEN WAVEGUIDE</span>
+              <span id="g2-dim-label">352 × 288 · 4 CONTAINERS</span>
+            </div>
+            <div class="g2-stage-wrap">
+              <div id="g2-surface" class="g2-surface mode-card" aria-label="Even G2 layout simulation"></div>
+            </div>
+            <div id="byte-budget-bar" class="g2-meta-bar">
+              <span>Max text budget: 512 B/container</span>
+              <span id="source-badge">Sources: pending</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="card">
+          <h2>Widget Preferences</h2>
+          <p class="help-text">
+            Saved directly to Even Hub SDK storage. Closing settings triggers an immediate widget refresh on your glasses.
+          </p>
+
+          <form id="settings-form" class="settings-form" novalidate>
+            <fieldset class="field-group">
+              <legend>Daily Focus Mode</legend>
+              <div class="radio-row">
+                <label class="radio-item">
+                  <input type="radio" name="focus" value="balanced" checked />
+                  <span>Balanced (Events + Raids + PvP)</span>
+                </label>
+                <label class="radio-item">
+                  <input type="radio" name="focus" value="raids" />
+                  <span>Raids &amp; Max Battles Priority</span>
+                </label>
+                <label class="radio-item">
+                  <input type="radio" name="focus" value="pvp" />
+                  <span>PvPoke GBL Standouts Priority</span>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset class="field-group">
+              <legend>PvPoke League Filter</legend>
+              <div class="radio-row radio-grid">
+                <label class="radio-item">
+                  <input type="radio" name="league" value="all" checked />
+                  <span>All Leagues</span>
+                </label>
+                <label class="radio-item">
+                  <input type="radio" name="league" value="gl" />
+                  <span>Great (1500)</span>
+                </label>
+                <label class="radio-item">
+                  <input type="radio" name="league" value="ul" />
+                  <span>Ultra (2500)</span>
+                </label>
+                <label class="radio-item">
+                  <input type="radio" name="league" value="ml" />
+                  <span>Master</span>
+                </label>
+              </div>
+            </fieldset>
+
+            <label class="text-field">
+              <span>Local Timezone (IANA)</span>
+              <input id="tz-input" name="tz" type="text" placeholder="America/Los_Angeles" required />
+            </label>
+
+            <label class="text-field">
+              <span>Pinned Bosses (comma-separated, optional)</span>
+              <input
+                id="pinned-input"
+                name="pinned"
+                type="text"
+                placeholder="e.g. Kyogre, Origin Dialga"
+              />
+            </label>
+
+            <div class="form-actions">
+              <button type="submit" class="btn-primary">Save to G2 Glasses</button>
+              <span id="save-status" class="save-status" role="status" aria-live="polite"></span>
+            </div>
+          </form>
+        </article>
+      </section>
+
+      <section class="grid">
+        <article class="card">
+          <h2>Today&apos;s Events &amp; Cadence</h2>
+          <ul id="events-list" class="detail-list"></ul>
+        </article>
+        <article class="card">
+          <h2>Ranked Raid &amp; PvPoke Targets</h2>
+          <ul id="targets-list" class="detail-list"></ul>
+        </article>
+      </section>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

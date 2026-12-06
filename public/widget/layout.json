@@ -1,0 +1,95 @@
+{
+  "card": {
+    "containerTotalNum": 4,
+    "textObject": [
+      {
+        "containerID": 1,
+        "containerName": "card_header",
+        "xPosition": 12,
+        "yPosition": 10,
+        "width": 328,
+        "height": 32,
+        "content": ""
+      },
+      {
+        "containerID": 2,
+        "containerName": "card_event",
+        "xPosition": 12,
+        "yPosition": 46,
+        "width": 328,
+        "height": 60,
+        "content": ""
+      },
+      {
+        "containerID": 3,
+        "containerName": "card_raids",
+        "xPosition": 12,
+        "yPosition": 112,
+        "width": 328,
+        "height": 92,
+        "content": ""
+      },
+      {
+        "containerID": 4,
+        "containerName": "card_pvp",
+        "xPosition": 12,
+        "yPosition": 210,
+        "width": 328,
+        "height": 68,
+        "content": ""
+      }
+    ],
+    "imageObject": []
+  },
+  "expanded": {
+    "containerTotalNum": 5,
+    "textObject": [
+      {
+        "containerID": 1,
+        "containerName": "exp_header",
+        "xPosition": 16,
+        "yPosition": 8,
+        "width": 544,
+        "height": 32,
+        "content": ""
+      },
+      {
+        "containerID": 2,
+        "containerName": "exp_events",
+        "xPosition": 16,
+        "yPosition": 44,
+        "width": 544,
+        "height": 60,
+        "content": ""
+      },
+      {
+        "containerID": 3,
+        "containerName": "exp_raids_left",
+        "xPosition": 16,
+        "yPosition": 108,
+        "width": 320,
+        "height": 120,
+        "content": ""
+      },
+      {
+        "containerID": 4,
+        "containerName": "exp_pvp_right",
+        "xPosition": 344,
+        "yPosition": 108,
+        "width": 216,
+        "height": 120,
+        "content": ""
+      },
+      {
+        "containerID": 5,
+        "containerName": "exp_footer",
+        "xPosition": 16,
+        "yPosition": 234,
+        "width": 544,
+        "height": 48,
+        "content": ""
+      }
+    ],
+    "imageObject": []
+  }
+}

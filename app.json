@@ -1,0 +1,21 @@
+{
+  "package_id": "com.pogo.dailyfocus",
+  "edition": "202601",
+  "name": "PoGO Daily Focus",
+  "version": "1.0.0",
+  "min_app_version": "2.5.0",
+  "min_sdk_version": "0.0.16",
+  "entrypoint": "index.html",
+  "permissions": [
+    {
+      "name": "network",
+      "desc": "Fetches daily Pokémon GO events, raids, and PvPoke rankings for the widget preview and settings.",
+      "whitelist": [
+        "https://pogo-even-g2-widget.workers.dev"
+      ]
+    }
+  ],
+  "supported_languages": [
+    "en"
+  ]
+}

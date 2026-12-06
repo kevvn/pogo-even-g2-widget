@@ -1,0 +1,19 @@
+{
+  "config": {
+    "focus": "balanced",
+    "league": "all",
+    "tz": "America/Los_Angeles",
+    "pinned": ""
+  },
+  "response": {
+    "card_header": "POGO Sat Dec 5 | DAILY",
+    "card_event": "NOW: G-Max Inteleon Max Day\n2p-5p (2h left)",
+    "card_raids": "S.Dialga* 2307/2884 ML#4\nRegidrago* 1699/2124\nM.Slowbro* 1454/1817",
+    "card_pvp": "PVP: S.Inkay GL#6 LowAtk\nS.Lapras GL#14 LowAtk",
+    "exp_header": "POGO DAILY · Sat Dec 5 | GBL:GL/UL/ML Mega",
+    "exp_events": "• G-Max Inteleon Max Day (2p-5p)\n• Tropical Paradise (Ends Dec 7)",
+    "exp_raids_left": "100% CP (L20/L25):\nS.Dialga* 2307/2884 ML#4 S+\nRegidrago* 1699/2124\nM.Slowbro* 1454/1817",
+    "exp_pvp_right": "PVP WATCH:\nS.Inkay GL#6 LowAtk\nS.Lapras GL#14\nFrillish GL#27",
+    "exp_footer": "TASK 100%: Tangela L15=959\nPVPOKE:LIVE · Synced 12:00"
+  }
+}

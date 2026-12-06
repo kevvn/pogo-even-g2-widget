@@ -1,0 +1,3 @@
+name = "pogo-even-g2-widget"
+main = "worker/index.js"
+compatibility_date = "2026-12-01"

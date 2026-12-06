@@ -1,0 +1,27 @@
+{
+  "name": "pogo-even-g2-widget",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Even Realities G2 (App 2.5.0+ / SDK 0.0.16+) Dashboard Widget for Pokémon GO daily events, 100% IV raid CPs, and PvPoke standouts.",
+  "scripts": {
+    "sync:data": "node scripts/sync_repo_data.mjs",
+    "gen:icon": "node scripts/generate_icon.mjs",
+    "dev": "vite --host 0.0.0.0 --port 5173 --strictPort",
+    "dev:worker": "wrangler dev",
+    "build": "vite build",
+    "test": "vitest run",
+    "pack": "vite build && evenhub pack app.json dist -o dist/pogo-daily-focus.ehpk",
+    "endpoint": "node scripts/configure_endpoint.mjs",
+    "qr": "node scripts/print_qr_cmd.mjs"
+  },
+  "dependencies": {
+    "@evenrealities/even_hub_sdk": "^0.0.16"
+  },
+  "devDependencies": {
+    "@evenrealities/evenhub-cli": "^0.3.1",
+    "vite": "^7.2.4",
+    "vitest": "^4.0.0",
+    "wrangler": "^4.0.0"
+  }
+}
