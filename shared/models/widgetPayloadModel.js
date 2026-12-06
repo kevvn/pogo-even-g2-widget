@@ -1,72 +1,43 @@
 /**
- * Even Realities G2 (App 2.5.0+ / SDK 0.0.16+) Dashboard Widget Formatter.
- * Formats live LeekDuck + PvPoke + Organizer meta intelligence into exact-fit
- * Card (352x288) and Expanded (576x288) text containers (<= 512 UTF-8 bytes each).
+ * Pure Even Realities G2 Widget Payload Formatter Model.
+ * Produces zero-ellipsis, shorthand-optimized text for Card (352x288)
+ * and Expanded (576x288) containers, plus compact ~650B payload extraction.
  */
 
-import { getHundoCpSheet, resolvePokemonStats } from './cpCalculator.js';
-import { parseDailyFeed } from './leekduckParser.js';
-import { resolveActiveHabitat } from './leekduckPageParser.js';
-import { buildMetaIndex, evaluateSpeciesRelevance } from './pvpokeRanker.js';
+import { getHundoCpSheet } from './cpCalculatorModel.js';
+import { parseDailyFeed } from './leekduckFeedModel.js';
+import { resolveActiveHabitat } from './leekduckPageModel.js';
+import { buildMetaIndex, evaluateSpeciesRelevance } from './pvpokeRankerModel.js';
+import {
+  abbreviateEvent,
+  abbreviateIvCue,
+  abbreviatePokemon,
+  fitLine,
+  packList,
+  truncateUtf8,
+  utf8ByteLength,
+} from './shorthandModel.js';
 
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+export { utf8ByteLength };
 
-export function utf8ByteLength(str) {
-  return encoder.encode(String(str ?? '')).length;
-}
+const WIDGET_FIELD_KEYS = Object.freeze([
+  'card_header',
+  'card_event',
+  'card_raids',
+  'card_pvp',
+  'exp_header',
+  'exp_events',
+  'exp_raids_left',
+  'exp_pvp_right',
+  'exp_footer',
+]);
 
-export function truncateUtf8(str, maxBytes = 512) {
-  const s = String(str ?? '');
-  const bytes = encoder.encode(s);
-  if (bytes.length <= maxBytes) return s;
-  const sliced = bytes.slice(0, Math.max(0, maxBytes - 1));
-  return `${decoder.decode(sliced).replace(/\uFFFD+$/g, '').trimEnd()}…`;
-}
-
-export function truncateLine(str, maxChars) {
-  const s = String(str ?? '').replace(/\s+/g, ' ').trim();
-  if (s.length <= maxChars) return s;
-  if (maxChars <= 1) return s.slice(0, maxChars);
-  return `${s.slice(0, maxChars - 1).trimEnd()}…`;
-}
-
-function compactName(name, maxLen = 13) {
-  const s = String(name || '')
-    .replace(/^Shadow\s+/i, 'S.')
-    .replace(/^Gigantamax\s+/i, 'G.')
-    .replace(/^Dynamax\s+/i, 'D.')
-    .replace(/^Mega\s+/i, 'M.')
-    .replace(/^Primal\s+/i, 'P.')
-    .replace(/^Alolan\s+/i, 'A.')
-    .replace(/^Galarian\s+/i, 'G.')
-    .replace(/^Hisuian\s+/i, 'H.')
-    .replace(/^Paldean\s+/i, 'P.')
-    .replace(/\s*\(Female\)/i, '(F)')
-    .replace(/\s*\(Male\)/i, '(M)')
-    .trim();
-  return truncateLine(s, maxLen);
-}
-
-export function shortenEventName(name) {
-  return String(name || '')
-    .replace(/^Pok[eé]mon\s+GO\s+and\s+/i, 'PoGO & ')
-    .replace(/^Pok[eé]mon\s+GO\s+/i, '')
-    .replace(/^Tour:\s*/i, 'GO Tour: ')
-    .replace(/\s*[-–—]\s*Los Angeles\s*/gi, ' LA ')
-    .replace(/\s+202\d$/i, '')
-    .replace(/:\s*Global$/i, '')
-    .replace(/\s+Max Battle Day$/i, ' Max Day')
-    .replace(/\s+Community Day Classic$/i, ' CD Classic')
-    .replace(/\s+Community Day$/i, ' Comm Day')
-    .replace(/\s+Spotlight Hour$/i, ' Spotlight')
-    .replace(/\s+in 5-star Raid Battles$/i, ' 5* Raid')
-    .replace(/\s+in Shadow Raids$/i, ' Shadow')
-    .replace(/\s+in Mega Raids$/i, ' Mega')
-    .replace(/\s+Raid Battles$/i, ' Raids')
-    .replace(/\s+Timed Research$/i, ' Research')
-    .replace(/\s+/g, ' ')
-    .trim();
+export function extractCompactFields(payload) {
+  const out = {};
+  for (const key of WIDGET_FIELD_KEYS) {
+    out[key] = String(payload?.[key] ?? '');
+  }
+  return out;
 }
 
 function getTierPriority(tier, isPinned) {
@@ -91,7 +62,9 @@ function formatBossLine(b, maxChars = 28, allowTwoPartTag = false) {
       : b.l20Hundo
         ? `${b.l20Hundo}`
         : 'Max';
-  const base = `${b.shortName}${shiny} ${cpStr}`;
+  const shortName = abbreviatePokemon(b.name, 10);
+  const base = `${shortName}${shiny} ${cpStr}`;
+
   if (b.shortTag) {
     const fullTag = allowTwoPartTag ? b.shortTag : b.shortTag.split(' ')[0];
     if (base.length + 1 + fullTag.length <= maxChars) {
@@ -103,21 +76,25 @@ function formatBossLine(b, maxChars = 28, allowTwoPartTag = false) {
     }
   }
   if (base.length <= maxChars) return base;
-  const tighterName = compactName(b.name, Math.max(6, maxChars - cpStr.length - shiny.length - 1));
-  return truncateLine(`${tighterName}${shiny} ${cpStr}`, maxChars);
+  const maxName = Math.max(5, maxChars - cpStr.length - shiny.length - 1);
+  return fitLine(`${abbreviatePokemon(b.name, maxName)}${shiny} ${cpStr}`, maxChars);
 }
 
-function formatPvpLine(p, maxChars = 19) {
-  const shortCue =
-    p.ivCue === 'LowAtk' ? 'LoAtk' : p.ivCue === 'XL 15s' ? 'XL15' : p.ivCue;
-  const full = `${compactName(p.encounterName, 9)} ${p.league}#${p.rank} ${p.ivCue}`;
+function formatPvpLine(name, league, rank, ivCue, maxChars = 19) {
+  const shortCue = abbreviateIvCue(ivCue, true);
+  const fullCue = ivCue || '';
+  const name9 = abbreviatePokemon(name, 9);
+  const full = `${name9} ${league}#${rank} ${fullCue}`.trim();
   if (full.length <= maxChars) return full;
-  const compactWithShortCue = `${compactName(p.encounterName, 9)} ${p.league}#${p.rank} ${shortCue}`;
-  if (compactWithShortCue.length <= maxChars) return compactWithShortCue;
-  const tighterWithCue = `${compactName(p.encounterName, 8)} ${p.league}#${p.rank} ${shortCue}`;
-  if (tighterWithCue.length <= maxChars) return tighterWithCue;
-  const noCue = `${compactName(p.encounterName, 11)} ${p.league}#${p.rank}`;
-  return truncateLine(noCue, maxChars);
+
+  const withShortCue = `${name9} ${league}#${rank} ${shortCue}`.trim();
+  if (withShortCue.length <= maxChars) return withShortCue;
+
+  const maxName = Math.max(4, maxChars - `${league}#${rank} ${shortCue}`.length - 1);
+  const tighter = `${abbreviatePokemon(name, maxName)} ${league}#${rank} ${shortCue}`.trim();
+  if (tighter.length <= maxChars) return tighter;
+
+  return fitLine(`${abbreviatePokemon(name, 10)} ${league}#${rank}`, maxChars);
 }
 
 function rankHabitatSpawns(spawns, debutSet, metaIndex, league, focus) {
@@ -140,7 +117,7 @@ function rankHabitatSpawns(spawns, debutSet, metaIndex, league, focus) {
     const bonus = focus === 'pvp' && ev.pvp ? 18 : 0;
     ranked.push({
       name,
-      shortName: compactName(name, 10),
+      shortName: abbreviatePokemon(name, 9),
       canBeShiny: Boolean(typeof s === 'object' ? s.canBeShiny : false) || isDebut,
       isShinyDebut: isDebut,
       pvp: ev.pvp,
@@ -159,9 +136,6 @@ const DEFAULT_FALLBACK_RAIDS = [
   { name: 'Mega Slowbro', tier: 'Mega Raids', canBeShiny: true, isShadow: false },
 ];
 
-/**
- * Builds the complete Even Hub 2.5 Widget JSON payload + rich preview metadata.
- */
 export function buildWidgetPayload({
   rawEvents = [],
   rawRaids = [],
@@ -187,6 +161,29 @@ export function buildWidgetPayload({
         .map((s) => s.trim())
         .filter(Boolean);
 
+  return buildWithMetaIndex({
+    rawEvents,
+    rawRaids,
+    rawResearch,
+    eventDetails,
+    pvpoke,
+    options: { focus, league, tz, zonePref, pinnedList },
+    now,
+    sourceStatus,
+  });
+}
+
+function buildWithMetaIndex({
+  rawEvents,
+  rawRaids,
+  rawResearch,
+  eventDetails,
+  pvpoke,
+  options,
+  now,
+  sourceStatus,
+}) {
+  const { focus, league, tz, zonePref, pinnedList } = options;
   const metaIndex = buildMetaIndex({
     glRankings: pvpoke.glRankings,
     ulRankings: pvpoke.ulRankings,
@@ -206,7 +203,7 @@ export function buildWidgetPayload({
     (eventDetails?.shinyDebuts || []).map((n) => n.toLowerCase())
   );
 
-  // 1. Gather Raid / Max / Pinned Bosses (Live Raids + Event Page Raids)
+  // 1. Gather Raid / Max / Pinned Bosses
   const bossPool = [];
   for (const pin of pinnedList) {
     bossPool.push({
@@ -273,11 +270,10 @@ export function buildWidgetPayload({
     const tierPts =
       getTierPriority(entry.tier, entry.isPinned) + (entry.isEventBoss ? 22 : 0);
     const pveBoost = focus === 'raids' ? evalRes.score * 1.35 : evalRes.score;
-    const rankScore = tierPts + pveBoost;
 
     rankedBosses.push({
       name: entry.name,
-      shortName: compactName(entry.name, 12),
+      shortName: abbreviatePokemon(entry.name, 10),
       tier: entry.tier,
       canBeShiny: Boolean(entry.canBeShiny),
       isShadow: cp.isShadow,
@@ -290,7 +286,7 @@ export function buildWidgetPayload({
       pve: evalRes.pve,
       flags: evalRes.flags,
       shortTag: evalRes.shortTag,
-      rankScore,
+      rankScore: tierPts + pveBoost,
     });
   }
 
@@ -302,7 +298,7 @@ export function buildWidgetPayload({
     if (b.dexId) topBossKeys.add(`dex:${b.dexId}:${b.isShadow}`);
   }
 
-  // 2. Gather PvPoke Standouts across today's Raids, Event Spawns, and Research
+  // 2. PvPoke Standouts (deduplicated from top raid bosses)
   const pvpCandidates = [];
   const seenPvpKey = new Set();
 
@@ -332,13 +328,13 @@ export function buildWidgetPayload({
       (cp.dexId != null && topBossKeys.has(`dex:${cp.dexId}:${isShadow}`));
 
     const sourceWeight =
-      sourceKind === 'habitat' ? 28 : sourceKind === 'event' ? 22 : sourceKind === 'research' ? 16 : 8;
+      sourceKind === 'event' ? 22 : sourceKind === 'research' ? 16 : 8;
     const rankWeight = Math.max(1, 155 - ev.pvp.rank);
     const pvpFocusWeight = focus === 'pvp' ? 25 : 0;
 
     pvpCandidates.push({
       encounterName: name,
-      shortEncounter: compactName(name, 10),
+      shortEncounter: abbreviatePokemon(name, 9),
       targetName: ev.pvp.targetName,
       league: ev.pvp.league,
       rank: ev.pvp.rank,
@@ -368,7 +364,7 @@ export function buildWidgetPayload({
   const nonDupPvp = pvpCandidates.filter((p) => !p.isDuplicateTopBoss);
   const selectedPvp = nonDupPvp.length > 0 ? nonDupPvp : pvpCandidates;
 
-  // 3. Research L15 Hundo Callout
+  // 3. Research Standouts
   const researchStandouts = [];
   const seenRes = new Set();
   for (const rew of feed.researchRewards) {
@@ -387,7 +383,7 @@ export function buildWidgetPayload({
   }
   researchStandouts.sort((a, b) => b.score - a.score);
 
-  // 4. Resolve Headline Events & Habitat State
+  // 4. Events & Habitat State
   const focusEvents = feed.events.filter(
     (e) =>
       e.eventType !== 'go-battle-league' &&
@@ -396,7 +392,7 @@ export function buildWidgetPayload({
   );
   const headlineEvents = (focusEvents.length > 0 ? focusEvents : feed.events).slice(0, 3);
   const topEvent = headlineEvents[0];
-  const shortTopEvent = topEvent ? shortenEventName(topEvent.name) : 'Daily Rotation';
+  const shortTopEvent = topEvent ? abbreviateEvent(topEvent.name) : 'Daily Rotation';
 
   const habitatState = resolveActiveHabitat(eventDetails, {
     localHour: feed.local.hour,
@@ -405,7 +401,7 @@ export function buildWidgetPayload({
     zonePref,
   });
 
-  // 5. Base Raid Strings (shared across all modes)
+  // 5. Base Raid Strings
   const gblSuffix = feed.gblSummary ? `GBL:${feed.gblSummary}` : 'PoGO';
   const focusBadge =
     focus === 'pvp'
@@ -425,7 +421,7 @@ export function buildWidgetPayload({
 
   const syncTime = `${String(feed.local.hour).padStart(2, '0')}:${String(feed.local.minute).padStart(2, '0')}`;
 
-  // 6. Format Header, Event, Habitat/PvP, and Footer per Event Mode
+  // 6. Format Header, Event, Habitat/PvP, and Footer
   let card_header;
   let card_event;
   let card_pvp;
@@ -436,6 +432,17 @@ export function buildWidgetPayload({
 
   if (habitatState.mode === 'rotating' && habitatState.active) {
     const activeHab = habitatState.active;
+    const nextHab = habitatState.next;
+    const isPreRoll = habitatState.isPreRollover && Boolean(nextHab);
+    const primaryHab = isPreRoll ? nextHab.habitat : activeHab.habitat;
+
+    const primarySpawns = rankHabitatSpawns(
+      primaryHab.spawns,
+      debutSet,
+      metaIndex,
+      league,
+      focus
+    );
     const activeSpawns = rankHabitatSpawns(
       activeHab.habitat.spawns,
       debutSet,
@@ -443,194 +450,217 @@ export function buildWidgetPayload({
       league,
       focus
     );
-    const nextHab = habitatState.next;
     const nextSpawns = nextHab
       ? rankHabitatSpawns(nextHab.habitat.spawns, debutSet, metaIndex, league, focus)
       : [];
 
-    const habLabel = activeHab.habitat.shortName.toUpperCase();
-    card_header = truncateLine(
-      `${feed.local.dateLabel} | ${habLabel} ${activeHab.minsLeft}m`,
-      28
-    );
-    card_event = habitatState.isMightySurge
-      ? truncateLine('MIGHTY SURGE! 5:45-6p', 28) + '\nUse Safari Balls now!'
-      : `${truncateLine(`NOW: ${shortTopEvent}`, 28)}\n${truncateLine(
-          nextHab
-            ? `Next ${nextHab.startLabel}: ${nextHab.habitat.shortName}`
-            : `Ends ${activeHab.windowLabel.split('-')[1]}`,
-          28
-        )}`;
+    const habLabel = primaryHab.shortName.toUpperCase();
 
-    const habCardLines = activeSpawns.slice(0, 2).map((s) => {
-      const cue = s.pvp ? `${s.pvp.league}#${s.pvp.rank} ${s.pvp.ivCue}` : s.shortTag;
-      return truncateLine(`${s.shortName}${s.canBeShiny ? '*' : ''} ${cue}`, 28);
+    if (isPreRoll) {
+      const shortDate = feed.local.dateLabel.replace(/^[A-Za-z]{3}\s+/, '');
+      const fullPre = `${feed.local.dateLabel} | NEXT ${habLabel} ${activeHab.minsLeft}m`;
+      card_header = fitLine(
+        fullPre.length <= 28
+          ? fullPre
+          : `${shortDate} | NEXT ${habLabel} ${activeHab.minsLeft}m`,
+        28
+      );
+      card_event = `${fitLine(`PREP ${nextHab.startLabel}: ${nextHab.habitat.shortName}`, 28)}\n${fitLine(
+        `${activeHab.habitat.shortName} ends in ${activeHab.minsLeft}m`,
+        28
+      )}`;
+    } else {
+      card_header = fitLine(
+        `${feed.local.dateLabel} | ${habLabel} ${activeHab.minsLeft}m`,
+        28
+      );
+      card_event = habitatState.isMightySurge
+        ? 'MIGHTY SURGE! 5:45-6p\nUse Safari Balls now!'
+        : `${fitLine(`NOW: ${shortTopEvent}`, 28)}\n${fitLine(
+            nextHab
+              ? `Next ${nextHab.startLabel}: ${nextHab.habitat.shortName}`
+              : `Ends ${activeHab.windowLabel.split('-')[1]}`,
+            28
+          )}`;
+    }
+
+    const habCardLines = primarySpawns.slice(0, 2).map((s) => {
+      const cue = s.pvp ? `${s.pvp.league}#${s.pvp.rank} ${abbreviateIvCue(s.pvp.ivCue, true)}` : s.shortTag;
+      return fitLine(`${s.shortName}${s.canBeShiny ? '*' : ''} ${cue}`, 28);
     });
     card_pvp =
       habCardLines.length > 0
-        ? `${habLabel}: ${habCardLines.join('\n')}`
+        ? `${isPreRoll ? `NEXT ${habLabel}` : habLabel}: ${habCardLines.join('\n')}`
         : 'Check habitat spawns';
 
-    exp_header = truncateLine(
-      `${shortTopEvent} · ${feed.local.dateLabel} | ${habLabel} ${activeHab.minsLeft}m`,
+    exp_header = fitLine(
+      isPreRoll
+        ? `${shortTopEvent} · NEXT ${habLabel} in ${activeHab.minsLeft}m`
+        : `${shortTopEvent} · ${feed.local.dateLabel} | ${habLabel} ${activeHab.minsLeft}m`,
       48
     );
-    const nowNames = activeSpawns.slice(0, 4).map((s) => s.shortName).join(', ');
-    const nextNames = nextSpawns.slice(0, 3).map((s) => s.shortName).join(', ');
+
+    const activeNames = packList(
+      activeSpawns.map((s) => s.shortName),
+      ', ',
+      36 - activeHab.habitat.shortName.length
+    );
+    const nextNames = nextHab
+      ? packList(
+          nextSpawns.map((s) => s.shortName),
+          ', ',
+          34 - nextHab.habitat.shortName.length
+        )
+      : '';
+
     exp_events = [
-      truncateLine(`• NOW ${activeHab.habitat.shortName}: ${nowNames}`, 48),
+      fitLine(`• NOW ${activeHab.habitat.shortName}: ${activeNames}`, 48),
       nextHab
-        ? truncateLine(`• NEXT ${nextHab.startLabel} ${nextHab.habitat.shortName}: ${nextNames}`, 48)
-        : truncateLine(`• Window: ${activeHab.windowLabel} · ${eventDetails.bonuses?.slice(0, 2).join(' · ') || ''}`, 48),
+        ? fitLine(`• NEXT ${nextHab.startLabel} ${nextHab.habitat.shortName}: ${nextNames}`, 48)
+        : fitLine(`• ${activeHab.windowLabel} · ${(eventDetails.bonuses || []).slice(0, 2).join(' · ')}`, 48),
     ].join('\n');
 
-    const habRightRows = activeSpawns.slice(0, 3).map((s) => {
+    const habRightRows = primarySpawns.slice(0, 3).map((s) => {
       if (s.pvp) {
-        return formatPvpLine({ encounterName: s.name, ...s.pvp }, 19);
+        return formatPvpLine(s.name, s.pvp.league, s.pvp.rank, s.pvp.ivCue, 19);
       }
-      return truncateLine(`${compactName(s.name, 11)} ${s.shortTag}`, 19);
+      return fitLine(`${abbreviatePokemon(s.name, 11)} ${s.shortTag}`, 19);
     });
-    exp_pvp_right = [`${habLabel} CHASE:`, ...habRightRows].join('\n');
+    exp_pvp_right = [
+      fitLine(isPreRoll ? `NEXT ${habLabel}:` : `${habLabel} CHASE:`, 19),
+      ...habRightRows,
+    ].join('\n');
 
-    const mightyNames = (habitatState.mightyList || []).slice(0, 3).map((m) => compactName(m.name, 10));
+    const mightyShort = (habitatState.mightyList || []).map((m) =>
+      abbreviatePokemon(m.name, 8)
+    );
     const mightyPrefix = eventDetails.hasFinalSurge ? 'MIGHTY (5:45p):' : 'MIGHTY:';
+    const mightyStr = packList(mightyShort, ', ', 48 - mightyPrefix.length - 1);
     const line1 =
-      mightyNames.length > 0
-        ? truncateLine(`${mightyPrefix} ${mightyNames.join(', ')}`, 48)
-        : truncateLine(`BONUSES: ${(eventDetails.bonuses || []).slice(0, 3).join(' · ')}`, 48);
-    const line2 = truncateLine(
-      `${(eventDetails.bonuses || []).slice(0, 2).join(' · ') || 'Safari Balls'} · Synced ${syncTime}`,
+      mightyShort.length > 0
+        ? fitLine(`${mightyPrefix} ${mightyStr}`, 48)
+        : fitLine(`BONUSES: ${(eventDetails.bonuses || []).slice(0, 3).join(' · ')}`, 48);
+    const line2 = fitLine(
+      `${(eventDetails.bonuses || []).slice(0, 3).join(' · ') || 'Safari'} · Sync ${syncTime}`,
       48
     );
     exp_footer = `${line1}\n${line2}`;
   } else if (habitatState.mode === 'all_zones' && habitatState.allZones.length > 0) {
     const zones = eventDetails.habitats || [];
-    const debuts = (eventDetails.shinyDebuts || []).slice(0, 3);
-    const debutStr = debuts.length > 0 ? debuts.map((d) => `${d}*`).join(', ') : '';
-
-    card_header = truncateLine(
-      `${shortTopEvent} | ${zones.length} ZONES`,
-      28
+    const debutTokens = (eventDetails.shinyDebuts || []).map(
+      (d) => `${abbreviatePokemon(d, 9)}*`
     );
-    card_event = `${truncateLine(
-      debutStr ? `DEBUTS: ${debutStr}` : `NOW: ${shortTopEvent}`,
+    const cardDebuts = packList(debutTokens, ', ', 20);
+    const expDebuts = packList(debutTokens, ', ', 32);
+
+    card_header = fitLine(`${shortTopEvent} | ${zones.length} ZONES`, 28);
+    card_event = `${fitLine(
+      cardDebuts ? `DEBUTS: ${cardDebuts}` : `NOW: ${shortTopEvent}`,
       28
-    )}\n${truncateLine(topEvent?.window || `${zones.length} physical habitats`, 28)}`;
+    )}\n${fitLine(topEvent?.window || `${zones.length} zones active`, 28)}`;
 
     const zonePicks = zones.slice(0, 2).map((z) => {
       const top = rankHabitatSpawns(z.spawns, debutSet, metaIndex, league, focus)
         .slice(0, 2)
-        .map((s) => s.shortName)
-        .join(', ');
-      return truncateLine(`${z.shortName}: ${top}`, 28);
+        .map((s) => s.shortName);
+      return fitLine(`${z.shortName}: ${packList(top, ', ', 18)}`, 28);
     });
     card_pvp = zonePicks.join('\n') || 'Check physical habitats';
 
-    exp_header = truncateLine(
+    exp_header = fitLine(
       `${shortTopEvent} · ${feed.local.dateLabel} | ${zones.length} ZONES`,
       48
     );
-    const bonusHead = (eventDetails.bonuses || []).slice(0, 2).join(' · ');
+    const bonusHead = packList(eventDetails.bonuses || [], ' · ', 26);
     exp_events = [
-      truncateLine(
-        debutStr ? `• SHINY DEBUTS: ${debutStr}` : `• ${shortTopEvent} (${topEvent?.window || 'Active'})`,
+      fitLine(
+        expDebuts ? `• SHINY DEBUTS: ${expDebuts}` : `• ${shortTopEvent} (${topEvent?.window || 'Active'})`,
         48
       ),
-      truncateLine(
-        `• Walk-to zones active${bonusHead ? ` · ${bonusHead}` : ''}`,
-        48
-      ),
+      fitLine(`• Walk-to zones${bonusHead ? ` · ${bonusHead}` : ''}`, 48),
     ].join('\n');
 
     const zoneRightRows = zones.slice(0, 3).map((z) => {
       const zTag = z.shortName.slice(0, 3);
-      const picks = rankHabitatSpawns(z.spawns, debutSet, metaIndex, league, focus).slice(0, 2);
-      const two = picks.map((s) => compactName(s.name, 6).replace(/…$/, '')).join(',');
-      if (`${zTag}:${two}`.length <= 19) return `${zTag}:${two}`;
-      return truncateLine(`${zTag}:${compactName(picks[0]?.name || '', 14)}`, 19);
+      const picks = rankHabitatSpawns(z.spawns, debutSet, metaIndex, league, focus)
+        .slice(0, 2)
+        .map((s) => abbreviatePokemon(s.name, 7));
+      return `${zTag}:${packList(picks, ',', 15)}`;
     });
     exp_pvp_right = ['ZONES (WALK-TO):', ...zoneRightRows].join('\n');
 
-    const allBonuses = (eventDetails.bonuses || []).slice(0, 3).join(' · ');
+    const allBonuses = packList(eventDetails.bonuses || [], ' · ', 38);
     exp_footer = [
-      truncateLine(allBonuses ? `BONUSES: ${allBonuses}` : 'Walk to any habitat zone', 48),
-      truncateLine(`Pin a zone in Settings · Synced ${syncTime}`, 48),
+      fitLine(allBonuses ? `BONUS: ${allBonuses}` : 'Walk to any habitat zone', 48),
+      fitLine(`Pin zone in Settings · Sync ${syncTime}`, 48),
     ].join('\n');
   } else if (habitatState.mode === 'single_zone' && habitatState.activeZone) {
     const z = habitatState.activeZone;
     const zSpawns = rankHabitatSpawns(z.spawns, debutSet, metaIndex, league, focus);
-    const debuts = (eventDetails.shinyDebuts || []).slice(0, 3).map((d) => `${d}*`).join(', ');
+    const debutTokens = (eventDetails.shinyDebuts || []).map(
+      (d) => `${abbreviatePokemon(d, 9)}*`
+    );
+    const cardDebuts = packList(debutTokens, ', ', 20);
+    const expDebuts = packList(debutTokens, ', ', 36);
 
-    card_header = truncateLine(`${z.shortName.toUpperCase()} | ${feed.local.dateLabel}`, 28);
-    card_event = `${truncateLine(`ZONE: ${z.name}`, 28)}\n${truncateLine(
-      debuts ? `Debuts: ${debuts}` : topEvent?.window || 'Active',
+    card_header = fitLine(`${z.shortName.toUpperCase()} | ${feed.local.dateLabel}`, 28);
+    card_event = `${fitLine(`ZONE: ${z.name}`, 28)}\n${fitLine(
+      cardDebuts ? `Debuts: ${cardDebuts}` : topEvent?.window || 'Active',
       28
     )}`;
 
     const zCardLines = zSpawns.slice(0, 2).map((s) => {
-      const cue = s.pvp ? `${s.pvp.league}#${s.pvp.rank} ${s.pvp.ivCue}` : s.shortTag;
-      return truncateLine(`${s.shortName} ${cue}`.trim(), 28);
+      const cue = s.pvp ? `${s.pvp.league}#${s.pvp.rank} ${abbreviateIvCue(s.pvp.ivCue, true)}` : s.shortTag;
+      return fitLine(`${s.shortName} ${cue}`.trim(), 28);
     });
     card_pvp = zCardLines.join('\n') || 'Zone spawns active';
 
-    exp_header = truncateLine(
-      `${shortTopEvent} · ${z.shortName} | ${feed.local.dateLabel}`,
-      48
-    );
+    exp_header = fitLine(`${shortTopEvent} · ${z.shortName} | ${feed.local.dateLabel}`, 48);
     exp_events = [
-      truncateLine(`• PINNED ZONE: ${z.name} (${topEvent?.window || 'Active'})`, 48),
-      truncateLine(
-        debuts ? `• DEBUTS: ${debuts}` : `• Top chases ranked by PvPoke & PvE`,
-        48
-      ),
+      fitLine(`• ZONE: ${z.name} (${topEvent?.window || 'Active'})`, 48),
+      fitLine(expDebuts ? `• DEBUTS: ${expDebuts}` : '• Top chases by PvPoke & PvE', 48),
     ].join('\n');
 
     const zRightRows = zSpawns.slice(0, 3).map((s) => {
       if (s.pvp) {
-        return formatPvpLine({ encounterName: s.name, ...s.pvp }, 19);
+        return formatPvpLine(s.name, s.pvp.league, s.pvp.rank, s.pvp.ivCue, 19);
       }
-      return truncateLine(`${compactName(s.name, 11)} ${s.shortTag}`, 19);
+      return fitLine(`${abbreviatePokemon(s.name, 11)} ${s.shortTag}`, 19);
     });
     exp_pvp_right = [`${z.shortName.slice(0, 12).toUpperCase()}:`, ...zRightRows].join('\n');
 
-    const allBonuses = (eventDetails.bonuses || []).slice(0, 3).join(' · ');
+    const allBonuses = packList(eventDetails.bonuses || [], ' · ', 38);
     exp_footer = [
-      truncateLine(allBonuses ? `BONUSES: ${allBonuses}` : 'Zone pinned in Settings', 48),
-      truncateLine(`Switch zone in Settings · Synced ${syncTime}`, 48),
+      fitLine(allBonuses ? `BONUS: ${allBonuses}` : 'Zone pinned in Settings', 48),
+      fitLine(`Switch zone in Settings · Sync ${syncTime}`, 48),
     ].join('\n');
   } else {
-    // Standard Daily Mode (non-habitat events / weekly cadence / regular days)
-    card_header = truncateLine(
-      `POGO ${feed.local.dateLabel} | ${focusBadge}`,
-      28
-    );
-
+    card_header = fitLine(`POGO ${feed.local.dateLabel} | ${focusBadge}`, 28);
     card_event = topEvent
-      ? `${truncateLine(`NOW: ${shortTopEvent}`, 28)}\n${truncateLine(topEvent.window, 28)}`
+      ? `${fitLine(`NOW: ${shortTopEvent}`, 28)}\n${fitLine(topEvent.window, 28)}`
       : 'NOW: Daily Spawn Rotation\nNo timed event active';
 
     const pvpLinesCard = selectedPvp
       .slice(0, 2)
-      .map((p) => truncateLine(`${p.shortEncounter} ${p.league}#${p.rank} ${p.ivCue}`, 28));
+      .map((p) => fitLine(`${p.shortEncounter} ${p.league}#${p.rank} ${abbreviateIvCue(p.ivCue, true)}`, 28));
     card_pvp =
       pvpLinesCard.length > 0
         ? `PVP: ${pvpLinesCard.join('\n')}`
         : 'PVP: Check GBL sets today';
 
-    exp_header = truncateLine(
-      `POGO DAILY · ${feed.local.dateLabel} | ${gblSuffix}`,
-      48
-    );
+    exp_header = fitLine(`POGO DAILY · ${feed.local.dateLabel} | ${gblSuffix}`, 48);
 
-    const expEventLines = headlineEvents.slice(0, 2).map((e) =>
-      truncateLine(`• ${shortenEventName(e.name)} (${e.window})`, 48)
-    );
+    const expEventLines = headlineEvents
+      .slice(0, 2)
+      .map((e) => fitLine(`• ${abbreviateEvent(e.name)} (${e.window})`, 48));
     exp_events =
       expEventLines.length > 0
         ? expEventLines.join('\n')
         : '• Standard daily spawns & raids';
 
-    const expPvpRows = selectedPvp.slice(0, 3).map((p) => formatPvpLine(p, 19));
+    const expPvpRows = selectedPvp
+      .slice(0, 3)
+      .map((p) => formatPvpLine(p.encounterName, p.league, p.rank, p.ivCue, 19));
     exp_pvp_right =
       expPvpRows.length > 0
         ? ['PVP WATCH:', ...expPvpRows].join('\n')
@@ -639,17 +669,14 @@ export function buildWidgetPayload({
     const topResearch = researchStandouts[0];
     const commDayBoss = rankedBosses.find((b) => b.flags.isCommDayHold);
     const footerLine1 = topResearch
-      ? truncateLine(
-          `TASK 100%: ${compactName(topResearch.name, 14)} L15=${topResearch.l15Hundo ?? '?'} (${topResearch.shortTag})`,
+      ? fitLine(
+          `TASK 100%: ${abbreviatePokemon(topResearch.name, 12)} L15=${topResearch.l15Hundo ?? '?'} (${topResearch.shortTag})`,
           48
         )
-      : truncateLine('DAILY: Free Raid Pass + 800 Max Particles', 48);
+      : fitLine('DAILY: Free Raid Pass + 800 Max Particles', 48);
     const footerLine2 = commDayBoss
-      ? truncateLine(`HOLD CD: ${commDayBoss.shortName} · Synced ${syncTime}`, 48)
-      : truncateLine(
-          `PVPOKE:${metaIndex.source === 'pvpoke_live' ? 'LIVE' : 'CACHE'} · Synced ${syncTime}`,
-          48
-        );
+      ? fitLine(`HOLD CD: ${commDayBoss.shortName} · Sync ${syncTime}`, 48)
+      : fitLine(`PVPOKE:${metaIndex.source === 'pvpoke_prebaked' ? 'BAKED' : 'LIVE'} · Sync ${syncTime}`, 48);
     exp_footer = `${footerLine1}\n${footerLine2}`;
   }
 
@@ -668,7 +695,7 @@ export function buildWidgetPayload({
   return {
     ...fields,
     meta: {
-      schemaVersion: '1.1.0',
+      schemaVersion: '1.2.0',
       generatedAt: now.toISOString(),
       date: feed.local.isoDate,
       dateLabel: feed.local.dateLabel,
@@ -679,6 +706,7 @@ export function buildWidgetPayload({
       gblSummary: feed.gblSummary,
       habitatState: {
         mode: habitatState.mode,
+        isPreRollover: Boolean(habitatState.isPreRollover),
         activeName:
           habitatState.active?.habitat?.name ||
           habitatState.activeZone?.name ||

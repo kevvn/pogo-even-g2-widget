@@ -1,9 +1,9 @@
 /**
- * Runtime-agnostic Pokémon GO CP & 100% IV (Hundo) Calculator.
- * Derived from PokemonGoDexSearchTool `cpCalculatorModel.js` + `pokedex.json`.
+ * Pure Pokémon GO CP & 100% IV (Hundo) Calculator Model.
+ * Zero network or DOM dependencies.
  */
 
-import pokedexCompact from './data/pokedexCompact.json' with { type: 'json' };
+import pokedexCompact from '../data/pokedexCompact.json' with { type: 'json' };
 
 export const CPM_TABLE = Object.freeze({
   15: 0.51739395, // Field Research / Weekly Breakthrough
@@ -153,7 +153,6 @@ export const VARIANT_PREFIXES = [
 ];
 
 const VARIANT_SUFFIXES = [' x', ' y', ' z'];
-
 const REGIONAL_PREFIXES = ['alolan ', 'galarian ', 'hisuian ', 'paldean '];
 
 function buildDexLookup(list) {
@@ -186,9 +185,6 @@ export function getFamilyDexIds(dexId) {
   return Number.isInteger(dexId) ? [dexId] : [];
 }
 
-/**
- * Exact Pokémon GO CP formula.
- */
 export function calculateCpFromStats(
   stats,
   { atkIv = 15, defIv = 15, staIv = 15, level = 20 } = {}
@@ -208,10 +204,6 @@ export function calculateCpFromStats(
   return Math.max(10, Math.floor(raw));
 }
 
-/**
- * Strips battle prefixes (Mega, Primal, Shadow, Dynamax, Gigantamax) and Mega X/Y/Z suffixes
- * to resolve catch-screen base stats and Dex ID.
- */
 export function stripVariantDecorators(speciesInput) {
   let s = String(speciesInput || '').trim().toLowerCase();
   let changed = true;
@@ -286,7 +278,6 @@ export function resolvePokemonStats(speciesInput) {
     };
   }
 
-  // Strip parenthetical tags like "Frillish (Female)" or "Genesect (Burn Drive)"
   const beforeParen = stripped.includes('(') ? stripped.split('(')[0].trim() : stripped;
   const byNoParen = DEX_LOOKUP.byExactLower.get(beforeParen);
   if (byNoParen && byNoParen.stats) {
@@ -300,7 +291,6 @@ export function resolvePokemonStats(speciesInput) {
     };
   }
 
-  // Strip regional prefixes (Alolan Diglett -> Diglett dex fallback if form isn't separate)
   let deRegionalized = beforeParen;
   for (const reg of REGIONAL_PREFIXES) {
     if (deRegionalized.startsWith(reg)) {
@@ -323,12 +313,6 @@ export function resolvePokemonStats(speciesInput) {
   return null;
 }
 
-/**
- * Generates exact 100% IV (Hundo) CPs across Research (L15), Raid/Max (L20),
- * Weather-Boosted Raid (L25), Wild (L30/L35), and Maxed (L50).
- * ScrapedDuck combatPower values (when provided) take precedence if they reflect
- * regional form stats that differ slightly from base form in pokedexCompact.
- */
 export function getHundoCpSheet(
   speciesName,
   { isShadow = false, fallbackL15 = null, fallbackL20 = null, fallbackL25 = null } = {}
@@ -374,10 +358,19 @@ export function getHundoCpSheet(
     pokemonClass: resolved.pokemonClass,
     isShadow: shadow,
     ivFloor: `${floorIv}/${floorIv}/${floorIv}`,
-    l15Research: fallbackL15 != null && Number.isFinite(Number(fallbackL15)) ? Number(fallbackL15) : computedL15,
-    l20Raid: fallbackL20 != null && Number.isFinite(Number(fallbackL20)) ? Number(fallbackL20) : computedL20,
+    l15Research:
+      fallbackL15 != null && Number.isFinite(Number(fallbackL15))
+        ? Number(fallbackL15)
+        : computedL15,
+    l20Raid:
+      fallbackL20 != null && Number.isFinite(Number(fallbackL20))
+        ? Number(fallbackL20)
+        : computedL20,
     l20Floor: calculateCpFromStats(s, { atkIv: floorIv, defIv: floorIv, staIv: floorIv, level: 20 }),
-    l25Weather: fallbackL25 != null && Number.isFinite(Number(fallbackL25)) ? Number(fallbackL25) : computedL25,
+    l25Weather:
+      fallbackL25 != null && Number.isFinite(Number(fallbackL25))
+        ? Number(fallbackL25)
+        : computedL25,
     l25Floor: calculateCpFromStats(s, { atkIv: floorIv, defIv: floorIv, staIv: floorIv, level: 25 }),
     l30Wild: calculateCpFromStats(s, { level: 30 }),
     l35WildWeather: calculateCpFromStats(s, { level: 35 }),

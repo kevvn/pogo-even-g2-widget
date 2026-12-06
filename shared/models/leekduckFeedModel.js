@@ -1,14 +1,7 @@
 /**
- * Runtime-agnostic LeekDuck (ScrapedDuck) Daily Feed Parser.
- * Parses active & upcoming 24h events, countdown windows, GBL leagues,
- * raid bosses, and field research encounters in the user's IANA timezone.
+ * Pure LeekDuck (ScrapedDuck) Daily Feed Model.
+ * Zero network or DOM dependencies.
  */
-
-export const LEEKDUCK_URLS = Object.freeze({
-  events: 'https://raw.githubusercontent.com/bigfoott/ScrapedDuck/data/events.json',
-  raids: 'https://raw.githubusercontent.com/bigfoott/ScrapedDuck/data/raids.json',
-  research: 'https://raw.githubusercontent.com/bigfoott/ScrapedDuck/data/research.json',
-});
 
 export const WEEKLY_CADENCE = Object.freeze({
   1: {
@@ -71,9 +64,6 @@ const SHORT_MONTHS = [
 ];
 const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-/**
- * Extracts wall-clock parts for a Date in a given IANA timezone.
- */
 export function getLocalDateParts(date = new Date(), tz = 'America/Los_Angeles') {
   let safeTz = tz || 'America/Los_Angeles';
   let fmt;
@@ -130,10 +120,6 @@ export function getLocalDateParts(date = new Date(), tz = 'America/Los_Angeles')
   };
 }
 
-/**
- * Parses a ScrapedDuck timestamp. Local-time events (no Z/offset) are interpreted
- * in the user's local wall-clock; UTC timestamps (ending with Z) are converted to `tz`.
- */
 function parseEventTimestamp(rawStr, tz) {
   if (!rawStr) return null;
   const str = String(rawStr).trim();
@@ -178,14 +164,10 @@ function formatCountdownMinutes(diffMin) {
   return rem > 0 ? `${h}h${rem}m` : `${h}h`;
 }
 
-/**
- * Extracts featured Pokémon names from event titles and extraData payloads.
- */
 function extractFeaturedFromEvent(ev) {
   const featured = [];
   const name = String(ev.name || '');
 
-  // Title patterns for high-signal single-day events
   const patterns = [
     /^(.+?)\s+Max Battle Day/i,
     /^(.+?)\s+Raid Day/i,
@@ -223,9 +205,6 @@ function extractFeaturedFromEvent(ev) {
   return featured;
 }
 
-/**
- * Parses GBL active leagues into a short string (e.g., "GL/UL/ML Mega").
- */
 export function summarizeGblLeagues(events) {
   const gbl = events.find((e) => e.eventType === 'go-battle-league');
   if (!gbl) return '';
@@ -244,9 +223,6 @@ export function summarizeGblLeagues(events) {
   return tag;
 }
 
-/**
- * Normalizes ScrapedDuck events, raids, and field research into today's focus dataset.
- */
 export function parseDailyFeed({
   rawEvents = [],
   rawRaids = [],
@@ -256,7 +232,6 @@ export function parseDailyFeed({
 } = {}) {
   const local = getLocalDateParts(now, tz);
   const events = [];
-  const seenNames = new Set();
 
   for (const raw of Array.isArray(rawEvents) ? rawEvents : []) {
     if (!raw?.name) continue;
@@ -269,10 +244,8 @@ export function parseDailyFeed({
     const minsUntilStart = start.wallMinutes - local.localWallMinutes;
     const minsUntilEnd = end.wallMinutes - local.localWallMinutes;
 
-    // Include events active today OR starting within the next 20 hours
     const upcomingSoon = minsUntilStart > 0 && minsUntilStart <= 20 * 60;
     if (!activeToday && !upcomingSoon) continue;
-    // Skip events that already ended > 2 hours ago today unless they are the only major timed event
     const endedToday = activeToday && minsUntilEnd < 0;
 
     let windowText = 'Today';
@@ -304,7 +277,6 @@ export function parseDailyFeed({
       .replace(/\s*\|\s*Daydream Destinations.*$/i, '')
       .trim();
 
-    seenNames.add(cleanName.toLowerCase());
     events.push({
       id: raw.eventID || cleanName,
       name: cleanName,
@@ -321,7 +293,6 @@ export function parseDailyFeed({
     });
   }
 
-  // Add weekly Pokémon GO cadence if not already represented by a live LeekDuck item
   const cadence = WEEKLY_CADENCE[local.weekdayIdx];
   if (cadence) {
     const alreadyCovered = events.some(
@@ -339,6 +310,8 @@ export function parseDailyFeed({
         window: cadence.window,
         startIso: local.isoDate,
         endIso: local.isoDate,
+        link: null,
+        hasSpawns: false,
         priority: cadence.priority,
         featured: [],
       });
@@ -347,7 +320,6 @@ export function parseDailyFeed({
 
   events.sort((a, b) => b.priority - a.priority);
 
-  // Normalize raids
   const raids = [];
   for (const r of Array.isArray(rawRaids) ? rawRaids : []) {
     if (!r?.name) continue;
@@ -366,7 +338,6 @@ export function parseDailyFeed({
     });
   }
 
-  // Normalize field research encounter rewards
   const researchRewards = [];
   for (const task of Array.isArray(rawResearch) ? rawResearch : []) {
     const taskText = String(task?.text || '').replace(/<[^>]+>/g, '').trim();

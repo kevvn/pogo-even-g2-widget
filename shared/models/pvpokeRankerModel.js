@@ -1,22 +1,17 @@
 /**
- * Runtime-agnostic PvPoke + pokemon_go_organizer Meta Ranker.
- * Ranks species (and their evolved families) across GL, UL, ML, and PvE Raid DPS.
+ * Pure PvPoke + pokemon_go_organizer Meta Ranker Model.
+ * Uses pre-baked compact Top 150 PvPoke index (`pvpokeIndex.json`, ~33 KB)
+ * with zero runtime network downloads and lazy singleton caching.
  */
 
-import organizerMeta from './data/organizerMeta.json' with { type: 'json' };
+import organizerMeta from '../data/organizerMeta.json' with { type: 'json' };
+import pvpokeIndexData from '../data/pvpokeIndex.json' with { type: 'json' };
 import {
   getFamilyDexIds,
   getSpeciesByDexId,
   resolvePokemonStats,
   stripVariantDecorators,
-} from './cpCalculator.js';
-
-export const PVPOKE_URLS = Object.freeze({
-  gl: 'https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/all/overall/rankings-1500.json',
-  ul: 'https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/all/overall/rankings-2500.json',
-  ml: 'https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/rankings/all/overall/rankings-10000.json',
-  gamemaster: 'https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/gamemaster/pokemon.json',
-});
+} from './cpCalculatorModel.js';
 
 const MAX_OUT_XL_SET = new Set(
   (organizerMeta.pvpMaxOutXlSpecies || []).map((s) => s.toLowerCase())
@@ -47,9 +42,6 @@ export function normalizeSpeciesId(name) {
     .replace(/^_+|_+$/g, '');
 }
 
-/**
- * Normalizes a name like "Shadow Dialga" or "Alolan Diglett" into PvPoke speciesId candidates.
- */
 function buildSpeciesIdCandidates(name, isShadow = false) {
   const rawLow = String(name || '').trim().toLowerCase();
   const shadow = isShadow || rawLow.startsWith('shadow ');
@@ -81,69 +73,58 @@ function buildSpeciesIdCandidates(name, isShadow = false) {
   };
 
   pushSlug(base);
-  if (base.startsWith('alolan ')) {
-    pushSlug(`${base.slice(7)} alolan`);
-  } else if (base.startsWith('galarian ')) {
-    pushSlug(`${base.slice(9)} galarian`);
-  } else if (base.startsWith('hisuian ')) {
-    pushSlug(`${base.slice(8)} hisuian`);
-  } else if (base.startsWith('paldean ')) {
-    pushSlug(`${base.slice(8)} paldean`);
-  } else if (base.startsWith('origin ')) {
-    pushSlug(`${base.slice(7)} origin`);
-  }
+  if (base.startsWith('alolan ')) pushSlug(`${base.slice(7)} alolan`);
+  else if (base.startsWith('galarian ')) pushSlug(`${base.slice(9)} galarian`);
+  else if (base.startsWith('hisuian ')) pushSlug(`${base.slice(8)} hisuian`);
+  else if (base.startsWith('paldean ')) pushSlug(`${base.slice(8)} paldean`);
+  else if (base.startsWith('origin ')) pushSlug(`${base.slice(7)} origin`);
 
   return [...new Set(candidates)];
 }
 
-function buildFallbackMetaIndex() {
+function indexCompactLeague(rows, key, leagues, byDex) {
+  for (const row of rows || []) {
+    const entry = {
+      speciesId: row.id,
+      speciesName: row.n,
+      dex: row.d ?? null,
+      rank: row.r,
+      isShadow: Boolean(row.sh),
+      ivCue: row.iv,
+      league: key.toUpperCase(),
+    };
+    leagues[key].set(row.id, entry);
+    if (entry.dex) {
+      const arr = byDex[key].get(entry.dex) || [];
+      arr.push(entry);
+      byDex[key].set(entry.dex, arr);
+    }
+  }
+}
+
+let cachedPrebakedIndex = null;
+
+export function getPrebakedMetaIndex() {
+  if (cachedPrebakedIndex) return cachedPrebakedIndex;
   const leagues = { gl: new Map(), ul: new Map(), ml: new Map() };
   const byDex = { gl: new Map(), ul: new Map(), ml: new Map() };
 
-  for (const [leagueKey, mapObj] of [
-    ['gl', organizerMeta.fallbackPvp?.gl || {}],
-    ['ul', organizerMeta.fallbackPvp?.ul || {}],
-    ['ml', organizerMeta.fallbackPvp?.ml || {}],
-  ]) {
-    for (const [name, rank] of Object.entries(mapObj)) {
-      const resolved = resolvePokemonStats(name);
-      const speciesId = normalizeSpeciesId(name);
-      const isShadow = name.toLowerCase().includes('shadow');
-      const ivCue =
-        leagueKey === 'ml'
-          ? '15A'
-          : MAX_OUT_XL_SET.has(name.toLowerCase())
-            ? 'XL 15s'
-            : 'LowAtk';
-      const entry = {
-        speciesId,
-        speciesName: name,
-        dex: resolved?.dexId || null,
-        rank,
-        isShadow,
-        ivCue,
-        league: leagueKey.toUpperCase(),
-      };
-      leagues[leagueKey].set(speciesId, entry);
-      if (entry.dex) {
-        const existing = byDex[leagueKey].get(entry.dex);
-        if (!existing || rank < existing.rank) {
-          byDex[leagueKey].set(entry.dex, entry);
-        }
-      }
-    }
-  }
+  indexCompactLeague(pvpokeIndexData.gl, 'gl', leagues, byDex);
+  indexCompactLeague(pvpokeIndexData.ul, 'ul', leagues, byDex);
+  indexCompactLeague(pvpokeIndexData.ml, 'ml', leagues, byDex);
 
-  return {
-    source: 'organizer_fallback',
+  cachedPrebakedIndex = {
+    source: 'pvpoke_prebaked',
+    generatedAt: pvpokeIndexData.generatedAt || null,
     leagues,
     byDex,
   };
+  return cachedPrebakedIndex;
 }
 
 /**
- * Builds an indexed PvPoke Top 100 lookup across GL/UL/ML using live PvPoke JSON
- * (and gamemaster defaultIVs) with automatic fallback to organizerMeta.json.
+ * Builds an indexed PvPoke Top 150 lookup across GL/UL/ML.
+ * Defaults to the pre-baked compact index when live ranking arrays are omitted.
  */
 export function buildMetaIndex({
   glRankings = null,
@@ -152,10 +133,10 @@ export function buildMetaIndex({
   gamemaster = null,
   topN = 150,
 } = {}) {
-  const hasLive =
+  const hasOverride =
     Array.isArray(glRankings) || Array.isArray(ulRankings) || Array.isArray(mlRankings);
-  if (!hasLive) {
-    return buildFallbackMetaIndex();
+  if (!hasOverride) {
+    return getPrebakedMetaIndex();
   }
 
   const gmById = new Map();
@@ -199,7 +180,6 @@ export function buildMetaIndex({
         isShadow,
         ivCue,
         league: key.toUpperCase(),
-        rating: item.rating ?? null,
       };
       leagues[key].set(speciesId, entry);
       if (dex) {
@@ -215,7 +195,7 @@ export function buildMetaIndex({
   indexLeague(mlRankings, 'ml', 'cp10000');
 
   return {
-    source: 'pvpoke_live',
+    source: 'pvpoke_override',
     leagues,
     byDex,
   };
@@ -237,7 +217,6 @@ function findLeagueMatches(speciesName, isShadow, resolved, metaIndex) {
       }
     }
 
-    // Check family evolutions via dex ID (e.g. Inkay -> Malamar, Frillish -> Jellicent)
     if (!found && resolved?.dexId) {
       const famDexes = getFamilyDexIds(resolved.dexId);
       let bestFam = null;
@@ -249,7 +228,6 @@ function findLeagueMatches(speciesName, isShadow, resolved, metaIndex) {
             ? [rawEntries]
             : [];
         for (const e of entries) {
-          // Strictly prevent non-shadow wild encounters from matching Shadow PvPoke rankings
           if (!isShadow && e.isShadow) continue;
           if (!bestFam) {
             bestFam = e;
@@ -291,7 +269,6 @@ function resolvePveAnalytics(speciesName, resolved) {
     }
   }
 
-  // Check family dexes against meta_snapshot PvE top30 / Shadow / Mega
   if (resolved?.dexId) {
     const fam = getFamilyDexIds(resolved.dexId);
     for (const d of fam) {
@@ -302,16 +279,12 @@ function resolvePveAnalytics(speciesName, resolved) {
   return null;
 }
 
-/**
- * Evaluates a Pokémon encounter against PvPoke rankings, Dialgadex PvE analytics,
- * Max Battle utility, Community Day Hold, and Trade Reroll flags.
- */
 export function evaluateSpeciesRelevance(
   speciesName,
   {
     isShadow = false,
     isShinyDebut = false,
-    metaIndex = buildMetaIndex(),
+    metaIndex = getPrebakedMetaIndex(),
     leagueFilter = 'all',
   } = {}
 ) {
@@ -321,7 +294,6 @@ export function evaluateSpeciesRelevance(
   const resolved = resolvePokemonStats(speciesName);
   const baseName = stripVariantDecorators(speciesName).toLowerCase();
 
-  // 1. PvP Evaluation
   const pvpMatches = findLeagueMatches(speciesName, shadow, resolved, metaIndex);
   const filteredMatches =
     leagueFilter !== 'all'
@@ -331,7 +303,6 @@ export function evaluateSpeciesRelevance(
   activePool.sort((a, b) => a.rank - b.rank);
   const bestPvp = activePool[0] || null;
 
-  // 2. PvE Evaluation
   const analytics = resolvePveAnalytics(speciesName, resolved);
   const edps = analytics
     ? shadow && analytics.shadow_edps
@@ -340,15 +311,11 @@ export function evaluateSpeciesRelevance(
     : 0;
 
   let pveTier = null;
-  if (edps >= 30 || PVE_S_PLUS_SET.has(baseName)) {
-    pveTier = 'S+';
-  } else if (edps >= 25 || PVE_S_SET.has(baseName)) {
-    pveTier = 'S';
-  } else if (resolved?.dexId && PVE_TOP30_SET.has(resolved.dexId)) {
-    pveTier = 'A+';
-  } else if (shadow && resolved?.dexId && PVE_SHADOW_SET.has(resolved.dexId)) {
-    pveTier = 'S';
-  } else if (
+  if (edps >= 30 || PVE_S_PLUS_SET.has(baseName)) pveTier = 'S+';
+  else if (edps >= 25 || PVE_S_SET.has(baseName)) pveTier = 'S';
+  else if (resolved?.dexId && PVE_TOP30_SET.has(resolved.dexId)) pveTier = 'A+';
+  else if (shadow && resolved?.dexId && PVE_SHADOW_SET.has(resolved.dexId)) pveTier = 'S';
+  else if (
     String(speciesName || '').toLowerCase().includes('mega ') &&
     resolved?.dexId &&
     PVE_MEGA_SET.has(resolved.dexId)
@@ -360,7 +327,6 @@ export function evaluateSpeciesRelevance(
     Boolean(resolved?.dexId) &&
     (MAX_ATTACKER_SET.has(resolved.dexId) || MAX_TANK_SET.has(resolved.dexId));
 
-  // 3. Organizer Flags
   const famNames = (resolved?.familyDexes || [])
     .map((id) => getSpeciesByDexId(id)?.name?.toLowerCase())
     .filter(Boolean);
@@ -368,7 +334,6 @@ export function evaluateSpeciesRelevance(
   const isCommDayHold = namesToCheck.some((n) => COMM_DAY_SET.has(n));
   const isRareTrade = namesToCheck.some((n) => RARE_TRADE_SET.has(n));
 
-  // 4. Composite Score
   let score = 0;
   if (pveTier === 'S+') score += 70;
   else if (pveTier === 'S') score += 55;
@@ -386,21 +351,13 @@ export function evaluateSpeciesRelevance(
   if (isCommDayHold) score += 8;
   if (isShinyDebut) score += 40;
 
-  // 5. Concise Badge for Even G2 20px font
   let shortTag = '';
-  if (bestPvp && pveTier) {
-    shortTag = `${bestPvp.league}#${bestPvp.rank} ${pveTier}`;
-  } else if (bestPvp) {
-    shortTag = `${bestPvp.league}#${bestPvp.rank}`;
-  } else if (pveTier) {
-    shortTag = `PvE ${pveTier}`;
-  } else if (isMaxMeta) {
-    shortTag = 'MaxMeta';
-  } else if (isShinyDebut) {
-    shortTag = 'New*';
-  } else if (isCommDayHold) {
-    shortTag = 'Legacy';
-  }
+  if (bestPvp && pveTier) shortTag = `${bestPvp.league}#${bestPvp.rank} ${pveTier}`;
+  else if (bestPvp) shortTag = `${bestPvp.league}#${bestPvp.rank}`;
+  else if (pveTier) shortTag = `PvE ${pveTier}`;
+  else if (isMaxMeta) shortTag = 'MaxMeta';
+  else if (isShinyDebut) shortTag = 'New*';
+  else if (isCommDayHold) shortTag = 'Legacy';
 
   return {
     pvp: bestPvp
@@ -425,10 +382,7 @@ export function evaluateSpeciesRelevance(
         }
       : null,
     isMaxMeta,
-    flags: {
-      isCommDayHold,
-      isRareTrade,
-    },
+    flags: { isCommDayHold, isRareTrade },
     score,
     shortTag,
   };

@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
-import { handleWidgetRequest } from './worker/index.js';
+import { handleWidgetRequest } from './worker/controllers/widgetApiController.js';
 
 function createLocalWidgetApiPlugin() {
   return {

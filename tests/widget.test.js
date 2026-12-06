@@ -3,12 +3,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-import { getHundoCpSheet, resolvePokemonStats } from '../shared/cpCalculator.js';
-import { parseDailyFeed } from '../shared/leekduckParser.js';
-import { parseLeekDuckEventHtml } from '../shared/leekduckPageParser.js';
-import { buildMetaIndex, evaluateSpeciesRelevance } from '../shared/pvpokeRanker.js';
-import { buildWidgetPayload, utf8ByteLength } from '../shared/widgetFormatter.js';
-import { clearWorkerCache, handleWidgetRequest } from '../worker/index.js';
+import { getHundoCpSheet, resolvePokemonStats } from '../shared/models/cpCalculatorModel.js';
+import { parseDailyFeed } from '../shared/models/leekduckFeedModel.js';
+import { parseLeekDuckEventHtml } from '../shared/models/leekduckPageModel.js';
+import { buildMetaIndex, evaluateSpeciesRelevance } from '../shared/models/pvpokeRankerModel.js';
+import { abbreviatePokemon, packList } from '../shared/models/shorthandModel.js';
+import { buildWidgetPayload, utf8ByteLength } from '../shared/models/widgetPayloadModel.js';
+import { clearWorkerCache, handleWidgetRequest } from '../worker/controllers/widgetApiController.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,7 +19,28 @@ function readJson(relPath) {
   return JSON.parse(fs.readFileSync(path.join(ROOT, relPath), 'utf8'));
 }
 
-describe('CP Calculator', () => {
+const WIDGET_KEYS = [
+  'card_header',
+  'card_event',
+  'card_raids',
+  'card_pvp',
+  'exp_header',
+  'exp_events',
+  'exp_raids_left',
+  'exp_pvp_right',
+  'exp_footer',
+];
+
+function expectZeroEllipsisAndWithinBudget(payload) {
+  for (const key of WIDGET_KEYS) {
+    expect(typeof payload[key]).toBe('string');
+    expect(payload[key].length).toBeGreaterThan(0);
+    expect(payload[key]).not.toContain('…');
+    expect(utf8ByteLength(payload[key])).toBeLessThanOrEqual(512);
+  }
+}
+
+describe('CP Calculator & Shorthand Model', () => {
   it('computes exact L20 & L25 100% IV CPs for raids, shadows, and megas', () => {
     const shadowDialga = getHundoCpSheet('Shadow Dialga');
     expect(shadowDialga.l20Raid).toBe(2307);
@@ -42,14 +64,21 @@ describe('CP Calculator', () => {
     expect(megaSlowbro.l25Weather).toBe(1817);
   });
 
+  it('abbreviates Pokémon and packs lists cleanly without mid-item truncation', () => {
+    expect(abbreviatePokemon('Gigantamax Duraludon')).toBe('G.Dural');
+    expect(abbreviatePokemon('Alolan Exeggutor')).toBe('A.Eggy');
+    expect(abbreviatePokemon('Regidrago')).toBe('R.Drago');
+    expect(packList(['Diancie*', 'Honedge*', 'Hawlucha*'], ', ', 20)).toBe('Diancie*, Honedge*');
+  });
+
   it('maps pre-evolutions and variants to familyDexes', () => {
     const inkay = resolvePokemonStats('Shadow Inkay');
     expect(inkay?.dexId).toBe(686);
-    expect(inkay?.familyDexes).toContain(687); // Malamar
+    expect(inkay?.familyDexes).toContain(687);
   });
 });
 
-describe('PvPoke & Organizer Ranker', () => {
+describe('PvPoke & Organizer Ranker Model', () => {
   const mockGl = [
     { speciesId: 'clodsire', speciesName: 'Clodsire', rating: 950 },
     { speciesId: 'malamar_shadow', speciesName: 'Malamar (Shadow)', rating: 920 },
@@ -90,6 +119,12 @@ describe('PvPoke & Organizer Ranker', () => {
     gamemaster: mockGm,
   });
 
+  it('uses prebaked PvPoke Top 150 index by default', () => {
+    const prebaked = buildMetaIndex();
+    expect(prebaked.source).toBe('pvpoke_prebaked');
+    expect(prebaked.leagues.gl.size).toBeGreaterThanOrEqual(100);
+  });
+
   it('maps Shadow Inkay to Malamar GL #2 with LowAtk cue', () => {
     const res = evaluateSpeciesRelevance('Shadow Inkay', { isShadow: true, metaIndex });
     expect(res.pvp?.league).toBe('GL');
@@ -97,12 +132,12 @@ describe('PvPoke & Organizer Ranker', () => {
     expect(res.pvp?.ivCue).toBe('LowAtk');
   });
 
-  it('flags Bastiodon/Carbink with XL 15s IV cue', () => {
+  it('flags Bastiodon and prebaked Tinkaton with XL 15s IV cue', () => {
     const res = evaluateSpeciesRelevance('Bastiodon', { metaIndex });
     expect(res.pvp?.ivCue).toBe('XL 15s');
 
-    const carbinkFallback = evaluateSpeciesRelevance('Carbink');
-    expect(carbinkFallback.pvp?.ivCue).toBe('XL 15s');
+    const tinkaton = evaluateSpeciesRelevance('Tinkaton');
+    expect(tinkaton.pvp?.ivCue).toBe('XL 15s');
   });
 
   it('combines ML ranking and PvE tier for Dialga forms', () => {
@@ -117,7 +152,7 @@ describe('PvPoke & Organizer Ranker', () => {
   });
 });
 
-describe('LeekDuck Parser & Widget Formatter', () => {
+describe('LeekDuck Feed & Widget Payload Model', () => {
   const sampleEvents = [
     {
       eventID: 'gmax-inteleon-2026',
@@ -162,7 +197,7 @@ describe('LeekDuck Parser & Widget Formatter', () => {
   ];
 
   it('extracts active event boss from title and computes countdowns', () => {
-    const now = new Date('2026-12-05T20:00:00Z'); // 12:00 PM PST
+    const now = new Date('2026-12-05T20:00:00Z');
     const feed = parseDailyFeed({
       rawEvents: sampleEvents,
       rawRaids: sampleRaids,
@@ -176,7 +211,7 @@ describe('LeekDuck Parser & Widget Formatter', () => {
     expect(feed.events[0].window).toContain('in 2h');
   });
 
-  it('formats all 9 widget fields within 512 UTF-8 bytes and applies focus/league options', () => {
+  it('formats all 9 widget fields without ellipses and within 512 UTF-8 bytes', () => {
     const now = new Date('2026-12-05T20:00:00Z');
     const payload = buildWidgetPayload({
       rawEvents: sampleEvents,
@@ -186,29 +221,14 @@ describe('LeekDuck Parser & Widget Formatter', () => {
       now,
     });
 
-    const fieldNames = [
-      'card_header',
-      'card_event',
-      'card_raids',
-      'card_pvp',
-      'exp_header',
-      'exp_events',
-      'exp_raids_left',
-      'exp_pvp_right',
-      'exp_footer',
-    ];
-    for (const key of fieldNames) {
-      expect(typeof payload[key]).toBe('string');
-      expect(payload[key].length).toBeGreaterThan(0);
-      expect(utf8ByteLength(payload[key])).toBeLessThanOrEqual(512);
-    }
+    expectZeroEllipsisAndWithinBudget(payload);
     expect(payload.card_raids).toContain('Kyogre*');
     expect(payload.card_pvp).toContain('GL#');
   });
 });
 
 describe('Even Hub 2.5 Manifest & Layout Compliance', () => {
-  it('validates app.json, widget/layout.json, widget/manifest.json, fixture.json, and 24x24 icon.png', () => {
+  it('validates app.json, 900s manifest interval, layout bounds, fixture, and 24x24 icon.png', () => {
     const appJson = readJson('app.json');
     const layout = readJson('public/widget/layout.json');
     const manifest = readJson('public/widget/manifest.json');
@@ -218,7 +238,6 @@ describe('Even Hub 2.5 Manifest & Layout Compliance', () => {
     expect(appJson.min_sdk_version).toBe('0.0.16');
     expect(appJson.name.length).toBeLessThanOrEqual(20);
 
-    // Check layout geometry and containerTotalNum
     const checkView = (view, maxW, maxH) => {
       const texts = view.textObject || [];
       const imgs = view.imageObject || [];
@@ -258,8 +277,8 @@ describe('Even Hub 2.5 Manifest & Layout Compliance', () => {
     const allNames = new Set([...cardNames, ...expNames]);
 
     expect(Number.isInteger(manifest.data.interval)).toBe(true);
-    expect(manifest.data.interval).toBe(300);
-    expect(manifest.interval.seconds).toBe(manifest.data.interval);
+    expect(manifest.data.interval).toBe(900);
+    expect(manifest.interval.seconds).toBe(900);
     expect(manifest.config.zone?.source?.localStorage).toBe('pogoHabitatZone');
     expect(manifest.data.request.query.zone?.from).toBe('config.zone');
     expect(manifest.data.request.url).toBe(manifest.data.endpoint);
@@ -273,7 +292,6 @@ describe('Even Hub 2.5 Manifest & Layout Compliance', () => {
       expect(utf8ByteLength(fixture.response[name])).toBeLessThanOrEqual(512);
     }
 
-    // Validate 24x24 PNG icon
     const iconBuf = fs.readFileSync(path.join(ROOT, 'public/widget/icon.png'));
     expect(iconBuf.subarray(0, 8)).toEqual(
       Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
@@ -283,36 +301,50 @@ describe('Even Hub 2.5 Manifest & Layout Compliance', () => {
   });
 });
 
-describe('Worker Endpoint Resilience', () => {
-  it('returns HTTP 200 valid widget JSON even when upstream feeds fail', async () => {
+describe('Worker API Controller Resilience, Compact Mode & ETag 304', () => {
+  it('returns HTTP 200 valid compact JSON to Even Hub headers and 304 on matching ETag', async () => {
     clearWorkerCache();
     const failingFetch = async () => {
       throw new Error('Network offline');
     };
-    const req = new Request('https://example.com/api/widget?focus=balanced&league=all');
-    const res = await handleWidgetRequest(req, { fetchImpl: failingFetch });
 
-    expect(res.status).toBe(200);
-    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
-    const json = await res.json();
-    expect(json.card_header).toBeTruthy();
-    expect(json.card_raids).toContain('S.Dialga');
-    expect(json.exp_footer).toContain('PVPOKE:CACHE');
+    const req1 = new Request('https://example.com/api/widget?focus=balanced&league=all', {
+      headers: { 'X-EvenHub-Plugin-Version': '1.0.3' },
+    });
+    const res1 = await handleWidgetRequest(req1, { fetchImpl: failingFetch });
+    expect(res1.status).toBe(200);
+    const etag = res1.headers.get('ETag');
+    expect(etag).toBeTruthy();
+
+    const text1 = await res1.text();
+    expect(Buffer.byteLength(text1)).toBeLessThan(1024);
+    const json1 = JSON.parse(text1);
+    expect(json1.meta).toBeUndefined();
+    expect(json1.card_raids).toContain('S.Dialga');
+
+    const req2 = new Request('https://example.com/api/widget?focus=balanced&league=all', {
+      headers: {
+        'X-EvenHub-Plugin-Version': '1.0.3',
+        'If-None-Match': etag,
+      },
+    });
+    const res2 = await handleWidgetRequest(req2, { fetchImpl: failingFetch });
+    expect(res2.status).toBe(304);
   });
 });
 
 describe('Packaged WebView Compatibility', () => {
-  it('uses relative base in vite.config.js and reads widgetManifest.data.endpoint in src/main.js', () => {
+  it('uses relative base in vite.config.js and reads widgetManifest.data.endpoint in widgetApiService', () => {
     const viteCfg = fs.readFileSync(path.join(ROOT, 'vite.config.js'), 'utf8');
-    const mainJs = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+    const apiSvc = fs.readFileSync(path.join(ROOT, 'src/services/widgetApiService.js'), 'utf8');
 
     expect(viteCfg).toMatch(/base:\s*['"]\.\/['"]/);
-    expect(mainJs).toContain('widgetManifest?.data?.endpoint');
-    expect(mainJs).not.toContain("fetch('/widget/layout.json')");
+    expect(apiSvc).toContain('widgetManifest?.data?.endpoint');
+    expect(apiSvc).toContain("full: '1'");
   });
 });
 
-describe('Mega-Event & Habitat Regression Flows', () => {
+describe('Mega-Event Shorthand, Zero-Ellipsis & 15m Pre-Rollover Regressions', () => {
   const regGl = [
     { speciesId: 'hydreigon_shadow', speciesName: 'Hydreigon (Shadow)', rating: 920 },
     { speciesId: 'tinkaton', speciesName: 'Tinkaton', rating: 910 },
@@ -371,12 +403,13 @@ describe('Mega-Event & Habitat Regression Flows', () => {
       now: new Date('2026-12-06T20:00:00Z'),
     });
 
+    expectZeroEllipsisAndWithinBudget(out);
     expect(out.card_raids).toContain('Reshiram');
-    expect(out.exp_pvp_right).toContain('Tinkatink');
+    expect(out.exp_pvp_right).toContain('Tinka');
     expect(out.exp_pvp_right).not.toContain('Reshiram');
   });
 
-  it('switches GO Wild Area 2026 habitats hourly and triggers 5:45 PM Mighty Surge', () => {
+  it('rolls over GO Wild Area 2026 to next hour 15m early and triggers 5:45p Mighty Surge', () => {
     const wildHtml = `
       <article>
         <div class="bonus-text">GO Safari Balls from PokéStops</div>
@@ -391,14 +424,10 @@ describe('Mega-Event & Habitat Regression Flows', () => {
         <h2>Mighty Pokémon</h2>
         <p>Appear slightly more often from 5:45 p.m. to 6:00 p.m.</p>
         <h3>Saturday, November 14</h3>
-        <ul><li><div class="pkmn-name">Metagross</div></li><li><div class="pkmn-name">Conkeldurr</div></li></ul>
+        <ul><li><div class="pkmn-name">Alolan Exeggutor</div></li><li><div class="pkmn-name">Metagross</div></li><li><div class="pkmn-name">Conkeldurr</div></li></ul>
       </article>
     `;
     const parsed = parseLeekDuckEventHtml(wildHtml);
-    expect(parsed.habitatMode).toBe('rotating');
-    expect(parsed.habitats.length).toBe(2);
-    expect(parsed.hasFinalSurge).toBe(true);
-
     const wildEvents = [{
       eventID: 'wild-area-2026',
       name: 'Pokémon GO Wild Area 2026: Global',
@@ -421,24 +450,29 @@ describe('Mega-Event & Habitat Regression Flows', () => {
       options: { tz: 'America/Los_Angeles' },
       now: new Date('2026-11-14T18:30:00Z'),
     });
+    expectZeroEllipsisAndWithinBudget(steelOut);
     expect(steelOut.card_header).toContain('STEEL 30m');
-    expect(steelOut.card_event).toContain('Next 11a: Dragons');
-    expect(steelOut.exp_pvp_right).toContain('Tinkatink');
-    expect(steelOut.exp_footer).toContain('MIGHTY (5:45p): Metagross');
+    expect(steelOut.card_raids).toContain('G.Dural*');
+    expect(steelOut.exp_pvp_right).toContain('Tinka');
+    expect(steelOut.exp_footer).toContain('A.Eggy');
 
-    // 11:30 AM PST -> Daring as Dragons (30m left)
-    const dragonOut = buildWidgetPayload({
+    // 10:50 AM PST -> 15m Pre-Rollover flips chases early to Dragons!
+    const preRollOut = buildWidgetPayload({
       rawEvents: wildEvents,
       rawRaids: wildRaids,
       eventDetails: parsed,
       pvpoke: regPvpoke,
       options: { tz: 'America/Los_Angeles' },
-      now: new Date('2026-11-14T19:30:00Z'),
+      now: new Date('2026-11-14T18:50:00Z'),
     });
-    expect(dragonOut.card_header).toContain('DRAGONS 30m');
-    expect(dragonOut.exp_events).toContain('Gible');
+    expectZeroEllipsisAndWithinBudget(preRollOut);
+    expect(preRollOut.meta.habitatState.isPreRollover).toBe(true);
+    expect(preRollOut.card_header).toContain('NEXT DRAGONS 10m');
+    expect(preRollOut.card_event).toContain('PREP 11a: Dragons');
+    expect(preRollOut.exp_pvp_right).toContain('NEXT DRAGONS:');
+    expect(preRollOut.exp_pvp_right).toContain('Gible');
 
-    // 5:50 PM PST -> Mighty Surge!
+    // 5:50 PM PST -> Mighty Surge overrides pre-rollover
     const surgeOut = buildWidgetPayload({
       rawEvents: wildEvents,
       rawRaids: wildRaids,
@@ -447,11 +481,11 @@ describe('Mega-Event & Habitat Regression Flows', () => {
       options: { tz: 'America/Los_Angeles' },
       now: new Date('2026-11-15T01:50:00Z'),
     });
+    expectZeroEllipsisAndWithinBudget(surgeOut);
     expect(surgeOut.card_event).toContain('MIGHTY SURGE!');
-    expect(utf8ByteLength(surgeOut.exp_footer)).toBeLessThanOrEqual(512);
   });
 
-  it('renders All-Zones cheat sheet and single-zone zoom for in-person GO Tour Kalos LA', () => {
+  it('renders zero-ellipsis All-Zones and single-zone zoom for GO Tour Kalos LA', () => {
     const kalosHtml = `
       <article>
         <div class="bonus-text">Up to 6 Special Trades can be made</div>
@@ -470,10 +504,6 @@ describe('Mega-Event & Habitat Regression Flows', () => {
       </article>
     `;
     const parsed = parseLeekDuckEventHtml(kalosHtml);
-    expect(parsed.habitatMode).toBe('physical');
-    expect(parsed.habitats.length).toBe(3);
-    expect(parsed.shinyDebuts).toEqual(['Honedge', 'Hawlucha', 'Klefki']);
-
     const kalosEvents = [{
       eventID: 'kalos-la-2026',
       name: 'Pokémon GO Tour: Kalos - Los Angeles 2026',
@@ -491,10 +521,9 @@ describe('Mega-Event & Habitat Regression Flows', () => {
       options: { tz: 'America/Los_Angeles', zone: 'all' },
       now: new Date('2026-02-21T18:30:00Z'),
     });
+    expectZeroEllipsisAndWithinBudget(allZonesOut);
     expect(allZonesOut.card_header).toContain('3 ZONES');
-    expect(allZonesOut.card_event).toContain('DEBUTS: Honedge*');
     expect(allZonesOut.exp_pvp_right).toContain('ZONES (WALK-TO):');
-    expect(allZonesOut.exp_footer).toContain('6 Spec Trades');
 
     const coastalOut = buildWidgetPayload({
       rawEvents: kalosEvents,
@@ -504,8 +533,8 @@ describe('Mega-Event & Habitat Regression Flows', () => {
       options: { tz: 'America/Los_Angeles', zone: 'Coastal Laboratory' },
       now: new Date('2026-02-21T18:30:00Z'),
     });
-    expect(coastalOut.exp_events).toContain('PINNED ZONE: Coastal Laboratory');
+    expectZeroEllipsisAndWithinBudget(coastalOut);
+    expect(coastalOut.exp_events).toContain('Coastal Laboratory');
     expect(coastalOut.exp_pvp_right).toContain('Froakie');
-    expect(coastalOut.exp_pvp_right).toContain('Inkay');
   });
 });

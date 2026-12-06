@@ -50,10 +50,10 @@
     }
   },
   "interval": {
-    "seconds": 300
+    "seconds": 900
   },
   "data": {
-    "interval": 300,
+    "interval": 900,
     "endpoint": "https://pogo-even-g2-widget.tehbunni.workers.dev/api/widget",
     "request": {
       "method": "GET",

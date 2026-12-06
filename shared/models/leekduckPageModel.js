@@ -1,8 +1,11 @@
 /**
- * Runtime-agnostic LeekDuck Event Page Parser.
- * Extracts rotating habitat schedules, physical multi-zone habitats,
- * Mighty Pokémon by day, shiny debuts, event raids, and concise bonuses.
+ * Pure LeekDuck Event Page Parser & Habitat Rollover Model.
+ * Zero network or DOM dependencies.
  */
+
+import { abbreviateBonus } from './shorthandModel.js';
+
+export const ROLLOVER_LEAD_MINUTES = 15;
 
 function decodeHtml(str) {
   return String(str || '')
@@ -70,7 +73,6 @@ export function shortenHabitatName(name) {
 function extractPokemonFromSegment(segmentHtml) {
   const list = [];
   const seen = new Set();
-  // Match each <li> block containing pkmn-name if available, else direct pkmn-name
   const liRegex = /<li[^>]*>[\s\S]*?<\/li>/gi;
   const liMatches = segmentHtml.match(liRegex);
   const chunks = liMatches && liMatches.length > 0 ? liMatches : [segmentHtml];
@@ -88,27 +90,6 @@ function extractPokemonFromSegment(segmentHtml) {
   return list;
 }
 
-function condenseBonus(rawBonus) {
-  const b = decodeHtml(rawBonus).replace(/[*†‡]+$/g, '').trim();
-  if (/special trade/i.test(b)) {
-    const n = /(\d+)\s+Special/i.exec(b)?.[1];
-    return n ? `${n} Spec Trades` : 'Extra Spec Trades';
-  }
-  if (/1\/2\s+Stardust/i.test(b)) return '1/2 Trade Dust';
-  if (/GO Safari Ball/i.test(b)) return 'Safari Balls';
-  if (/Max Particle.*3,?200/i.test(b)) return '3200 MP';
-  if (/Max Particle.*1,?600/i.test(b)) return '1600 MP';
-  if (/1\/4\s+Egg Hatch/i.test(b)) return '1/4 Hatch';
-  if (/1\/2\s+Hatch/i.test(b)) return '1/2 Hatch';
-  if (/free Raid Pass/i.test(b) || /daily Raid Pass/i.test(b)) {
-    const n = /(\d+)/.exec(b)?.[1];
-    return n ? `${n} Free Passes` : 'Extra Passes';
-  }
-  if (/2×\s*Candy/i.test(b)) return '2x Catch Candy';
-  if (/Increased chance.*Shiny/i.test(b)) return 'Boosted Shiny';
-  return null;
-}
-
 const NON_HABITAT_HEADING =
   /^(incense|snapshot|kalos snapshot|mighty|routes|get out|related|supply|go safari|special background|private dynamax|looking good)|(\braids?\b|\beggs?\b|\bresearch\b|\bbonuses?\b|\bfeatures?\b|\bdebuts?\b|\bencounters?\b|\bwhat.?s new\b|\bmega night\b)/i;
 
@@ -122,10 +103,6 @@ const WEEKDAY_MAP = {
   saturday: 6,
 };
 
-/**
- * Parses a LeekDuck event HTML page into structured habitats, Mighty spawns,
- * shiny debuts, event raids, and concise bonuses.
- */
 export function parseLeekDuckEventHtml(htmlText) {
   if (!htmlText || typeof htmlText !== 'string') return null;
 
@@ -134,7 +111,6 @@ export function parseLeekDuckEventHtml(htmlText) {
     /<main[^>]*>([\s\S]*?)<\/main>/i.exec(htmlText);
   const body = articleMatch ? articleMatch[1] : htmlText;
 
-  // Split into sections anchored at <h2> and <h3>
   const headingRe = /<h([23])[^>]*>([\s\S]*?)<\/h\1>/gi;
   const headings = [];
   let hm;
@@ -159,10 +135,9 @@ export function parseLeekDuckEventHtml(htmlText) {
     };
   });
 
-  // 1. Parse Habitats (Rotating vs Physical)
   const rotatingHabitats = [];
   const physicalHabitats = [];
-  let habitatContext = null; // 'rotating' | 'physical' | null
+  let habitatContext = null;
 
   for (const sec of sections) {
     const tLow = sec.title.toLowerCase();
@@ -203,7 +178,6 @@ export function parseLeekDuckEventHtml(htmlText) {
     }
   }
 
-  // Some pages place physical habitats directly as <h2> under <h2>Wild Habitats</h2>
   if (physicalHabitats.length === 0 && rotatingHabitats.length === 0) {
     let sawWildHabitats = false;
     for (const sec of sections) {
@@ -234,7 +208,6 @@ export function parseLeekDuckEventHtml(htmlText) {
   const habitats =
     habitatMode === 'rotating' ? rotatingHabitats : physicalHabitats;
 
-  // 2. Parse Mighty Pokémon by Day
   const mightyByDay = {};
   let hasFinalSurge = false;
   let inMighty = false;
@@ -263,7 +236,6 @@ export function parseLeekDuckEventHtml(htmlText) {
     }
   }
 
-  // 3. Parse Shiny Debuts
   const shinyDebuts = [];
   const seenDebuts = new Set();
   const addDebut = (name) => {
@@ -286,7 +258,6 @@ export function parseLeekDuckEventHtml(htmlText) {
     }
   }
 
-  // 4. Parse Event Raids & Max Debuts
   const eventRaids = [];
   const seenRaid = new Set();
   for (const sec of sections) {
@@ -307,13 +278,12 @@ export function parseLeekDuckEventHtml(htmlText) {
     }
   }
 
-  // 5. Parse Bonuses
   const bonuses = [];
   const seenBonus = new Set();
   const bonusRe = /class="bonus-text"[^>]*>([\s\S]*?)<\/div>/gi;
   let bm;
   while ((bm = bonusRe.exec(body)) !== null) {
-    const short = condenseBonus(stripTags(bm[1]));
+    const short = abbreviateBonus(stripTags(bm[1]));
     if (short && !seenBonus.has(short)) {
       seenBonus.add(short);
       bonuses.push(short);
@@ -332,7 +302,8 @@ export function parseLeekDuckEventHtml(htmlText) {
 }
 
 /**
- * Resolves the active or next habitat for the current local time / user zone choice.
+ * Resolves active habitat with 15-minute pre-hour rollover (`ROLLOVER_LEAD_MINUTES = 15`),
+ * allowing battery-friendly 15-minute polling to show upcoming hour spawns before :00.
  */
 export function resolveActiveHabitat(
   parsedPage,
@@ -375,11 +346,18 @@ export function resolveActiveHabitat(
     const isMightySurge =
       Boolean(parsedPage.hasFinalSurge) && nowMin >= 17 * 60 + 45 && nowMin < 18 * 60;
 
+    // Pre-rollover to next habitat within last 15 mins of current hour (unless Mighty Surge is active)
+    const isPreRollover =
+      Boolean(active && next && !isMightySurge && active.minsLeft <= ROLLOVER_LEAD_MINUTES);
+
     return {
       mode: 'rotating',
       active,
       next,
       isMightySurge,
+      isPreRollover,
+      displayHabitat: isPreRollover ? next.habitat : active?.habitat || null,
+      startsInMins: isPreRollover ? active.minsLeft : null,
       mightyList,
       allZones: parsedPage.habitats.map((h) => ({
         name: h.name,
@@ -388,7 +366,6 @@ export function resolveActiveHabitat(
     };
   }
 
-  // Physical multi-zone event
   const cleanPref = String(zonePref || 'all').trim().toLowerCase();
   const matched =
     cleanPref && cleanPref !== 'all'
